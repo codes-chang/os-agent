@@ -1,0 +1,419 @@
+"""Individual workflow nodes for the LangGraph agent.
+
+This module provides the node functions that make up the agent workflow,
+including intent parsing, safety checks, confirmation handling, task planning,
+tool routing, and response formatting.
+"""
+
+import logging
+from typing import Dict, Any, Literal, Optional
+from datetime import datetime
+
+from langchain_core.messages import HumanMessage, AIMessage
+
+from src.graph.state import AgentState, IntentType, RiskLevel
+from src.chains.intent import parse_intent, parse_intent_async, IntentChainResult
+from src.security.classifier import classify_command_risk, classify_command_by_rules
+from src.tools import (
+    disk_monitor_tool,
+    file_search_tool,
+    process_monitor_tool,
+    port_monitor_tool,
+    user_create_tool,
+    user_delete_tool,
+    environment_detect_tool,
+)
+from src.chains.response import format_response, format_template_response
+
+
+logger = logging.getLogger(__name__)
+
+# Intent to tool mapping
+INTENT_TO_TOOL = {
+    IntentType.DISK_MONITOR: disk_monitor_tool,
+    IntentType.FILE_SEARCH: file_search_tool,
+    IntentType.PROCESS_MONITOR: process_monitor_tool,
+    IntentType.PORT_MONITOR: port_monitor_tool,
+    IntentType.USER_CREATE: user_create_tool,
+    IntentType.USER_DELETE: user_delete_tool,
+    IntentType.ENVIRONMENT_DETECT: environment_detect_tool,
+}
+
+
+def intent_parser(state: AgentState) -> AgentState:
+    """Parse user input to determine intent and extract parameters.
+
+    Args:
+        state: Current agent state
+
+    Returns:
+        Updated agent state with intent information
+    """
+    try:
+        # Get the last user message
+        user_message = None
+        for msg in reversed(state["messages"]):
+            if isinstance(msg, HumanMessage):
+                user_message = msg.content
+                break
+
+        if user_message is None:
+            return {
+                **state,
+                "intent": IntentType.UNKNOWN,
+                "intent_parameters": {},
+                "error": "No user message found",
+            }
+
+        # Parse intent (synchronous)
+        result = parse_intent(user_message)
+
+        return {
+            **state,
+            "intent": result.intent,
+            "intent_parameters": result.parameters,
+            "error": None,
+        }
+
+    except Exception as e:
+        logger.error(f"Error in intent_parser node: {e}")
+        return {
+            **state,
+            "intent": IntentType.UNKNOWN,
+            "intent_parameters": {},
+            "error": f"Intent parsing error: {str(e)}",
+        }
+
+
+async def intent_parser_async(state: AgentState) -> AgentState:
+    """Async version of intent_parser.
+
+    Args:
+        state: Current agent state
+
+    Returns:
+        Updated agent state with intent information
+    """
+    try:
+        # Get the last user message
+        user_message = None
+        for msg in reversed(state["messages"]):
+            if isinstance(msg, HumanMessage):
+                user_message = msg.content
+                break
+
+        if user_message is None:
+            return {
+                **state,
+                "intent": IntentType.UNKNOWN,
+                "intent_parameters": {},
+                "error": "No user message found",
+            }
+
+        # Parse intent (asynchronous)
+        result = await parse_intent_async(user_message)
+
+        return {
+            **state,
+            "intent": result.intent,
+            "intent_parameters": result.parameters,
+            "error": None,
+        }
+
+    except Exception as e:
+        logger.error(f"Error in intent_parser_async node: {e}")
+        return {
+            **state,
+            "intent": IntentType.UNKNOWN,
+            "intent_parameters": {},
+            "error": f"Intent parsing error: {str(e)}",
+        }
+
+
+def safety_check(state: AgentState) -> AgentState:
+    """Perform safety check on the planned operation.
+
+    Args:
+        state: Current agent state
+
+    Returns:
+        Updated agent state with risk assessment
+    """
+    try:
+        intent = state["intent"]
+        parameters = state["intent_parameters"]
+
+        # Build a representative command for risk assessment
+        command = _build_command_from_intent(intent, parameters)
+
+        # Classify the risk using the synchronous rule-based function
+        risk_level = classify_command_by_rules(command)
+
+        # Determine if confirmation is required based on risk level
+        confirmation_required = risk_level >= RiskLevel.MEDIUM
+
+        return {
+            **state,
+            "risk_level": risk_level,
+            "risk_reasoning": f"Risk assessed based on command pattern: {command}",
+            "confirmation_required": confirmation_required,
+        }
+
+    except Exception as e:
+        logger.error(f"Error in safety_check node: {e}")
+        return {
+            **state,
+            "risk_level": RiskLevel.UNKNOWN,
+            "risk_reasoning": f"Safety check error: {str(e)}",
+            "confirmation_required": True,  # Require confirmation on error
+        }
+
+
+def _build_command_from_intent(intent: IntentType, parameters: Dict[str, Any]) -> str:
+    """Build a representative command string from intent and parameters.
+
+    Args:
+        intent: The operation type
+        parameters: Operation parameters
+
+    Returns:
+        Command string for risk assessment
+    """
+    if intent == IntentType.DISK_MONITOR:
+        path = parameters.get("path", "/")
+        return f"df {path}"
+    elif intent == IntentType.FILE_SEARCH:
+        pattern = parameters.get("pattern", "*")
+        path = parameters.get("path", ".")
+        return f"find {path} -name '{pattern}'"
+    elif intent == IntentType.PROCESS_MONITOR:
+        process_name = parameters.get("process_name", "")
+        return f"ps aux | grep {process_name}" if process_name else "ps aux"
+    elif intent == IntentType.PORT_MONITOR:
+        port = parameters.get("port", "")
+        return f"netstat -tlnp | grep {port}" if port else "netstat -tlnp"
+    elif intent == IntentType.USER_CREATE:
+        username = parameters.get("username", "")
+        return f"useradd {username}" if username else "useradd"
+    elif intent == IntentType.USER_DELETE:
+        username = parameters.get("username", "")
+        return f"userdel {username}" if username else "userdel"
+    elif intent == IntentType.ENVIRONMENT_DETECT:
+        return "uname -a"
+    else:
+        return "echo 'unknown operation'"
+
+
+def confirmation_gate(state: AgentState) -> AgentState:
+    """Handle user confirmation for risky operations.
+
+    Args:
+        state: Current agent state
+
+    Returns:
+        Updated agent state with confirmation status
+    """
+    # If confirmation is not required, proceed
+    if not state["confirmation_required"]:
+        return {
+            **state,
+            "user_confirmed": True,
+        }
+
+    # If already confirmed, proceed
+    if state["user_confirmed"]:
+        return state
+
+    # Wait for user confirmation
+    # This is handled externally, so we just return the state
+    return state
+
+
+def should_confirm(state: AgentState) -> Literal["confirm", "proceed"]:
+    """Determine if confirmation is needed.
+
+    Args:
+        state: Current agent state
+
+    Returns:
+        "confirm" if confirmation needed, "proceed" otherwise
+    """
+    if state["confirmation_required"] and not state["user_confirmed"]:
+        return "confirm"
+    return "proceed"
+
+
+def task_planner(state: AgentState) -> AgentState:
+    """Plan the execution steps for the operation.
+
+    Args:
+        state: Current agent state
+
+    Returns:
+        Updated agent state with execution plan
+    """
+    intent = state["intent"]
+    parameters = state["intent_parameters"]
+
+    # Create execution plan based on intent
+    if intent == IntentType.MULTI_STEP:
+        # For multi-step, use parameters as plan
+        steps = parameters.get("steps", [])
+        plan = [{"step": i + 1, "action": step} for i, step in enumerate(steps)]
+    else:
+        # Single step operation
+        plan = [
+            {
+                "step": 1,
+                "action": intent.value,
+                "parameters": parameters,
+                "tool": INTENT_TO_TOOL.get(intent, "unknown"),
+            }
+        ]
+
+    return {
+        **state,
+        "execution_plan": plan,
+        "current_step": 0,
+    }
+
+
+async def tool_router(state: AgentState) -> AgentState:
+    """Route to appropriate tool and execute the operation.
+
+    Args:
+        state: Current agent state
+
+    Returns:
+        Updated agent state with tool results
+    """
+    try:
+        intent = state["intent"]
+        parameters = state["intent_parameters"]
+
+        # Get the appropriate tool
+        tool = INTENT_TO_TOOL.get(intent)
+
+        if tool is None:
+            if intent == IntentType.MULTI_STEP:
+                # Handle multi-step operations
+                return await _execute_multi_step(state)
+            else:
+                return {
+                    **state,
+                    "error": f"No tool available for intent: {intent}",
+                    "tool_results": [],
+                }
+
+        # Invoke the tool
+        result = await tool.ainvoke(parameters)
+
+        # Store the result
+        return {
+            **state,
+            "tool_results": [result] if isinstance(result, dict) else [],
+            "current_step": state["current_step"] + 1,
+        }
+
+    except Exception as e:
+        logger.error(f"Error in tool_router node: {e}")
+        return {
+            **state,
+            "error": f"Tool execution error: {str(e)}",
+            "tool_results": [],
+        }
+
+
+async def _execute_multi_step(state: AgentState) -> AgentState:
+    """Execute multi-step operations.
+
+    Args:
+        state: Current agent state
+
+    Returns:
+        Updated state with multi-step results
+    """
+    steps = state["intent_parameters"].get("steps", [])
+    results = []
+
+    for i, step in enumerate(steps):
+        try:
+            # Parse each step as an intent
+            step_result = await parse_intent_async(step)
+            tool = INTENT_TO_TOOL.get(step_result.intent)
+
+            if tool:
+                result = await tool.ainvoke(step_result.parameters)
+                results.append(result)
+        except Exception as e:
+            logger.error(f"Error executing step {i + 1}: {e}")
+            results.append({"error": str(e), "step": i + 1})
+
+    return {
+        **state,
+        "tool_results": results,
+        "current_step": len(steps),
+    }
+
+
+def response_formatter(state: AgentState) -> AgentState:
+    """Format the final response for the user.
+
+    Args:
+        state: Current agent state
+
+    Returns:
+        Updated agent state with final response
+    """
+    try:
+        # Get the original user message
+        user_message = ""
+        for msg in state["messages"]:
+            if isinstance(msg, HumanMessage):
+                user_message = msg.content
+                break
+
+        # Determine success
+        success = state["error"] is None
+        error = state["error"]
+
+        # Prepare data
+        data = {
+            "intent": state["intent"].value,
+            "parameters": state["intent_parameters"],
+            "tool_results": state["tool_results"],
+            "risk_level": state["risk_level"].value,
+        }
+
+        # Format response
+        response = format_template_response(
+            intent=state["intent"],
+            success=success,
+            data=data,
+            error=error,
+        )
+
+        return {
+            **state,
+            "final_response": response,
+        }
+
+    except Exception as e:
+        logger.error(f"Error in response_formatter node: {e}")
+        return {
+            **state,
+            "final_response": f"I encountered an error: {str(e)}",
+        }
+
+
+__all__ = [
+    "intent_parser",
+    "intent_parser_async",
+    "safety_check",
+    "confirmation_gate",
+    "should_confirm",
+    "task_planner",
+    "tool_router",
+    "response_formatter",
+    "INTENT_TO_TOOL",
+]
