@@ -8,6 +8,7 @@ user management, and environment detection.
 from .disk import disk_monitor_tool, parse_df_output, DiskUsageInfo
 from .file import file_search_tool
 from .process import process_monitor_tool, port_monitor_tool
+from .user import user_create_tool, user_delete_tool
 
 __all__ = [
     "disk_monitor_tool",
@@ -16,4 +17,6 @@ __all__ = [
     "file_search_tool",
     "process_monitor_tool",
     "port_monitor_tool",
+    "user_create_tool",
+    "user_delete_tool",
 ]
