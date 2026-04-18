@@ -7,6 +7,7 @@ controls for command execution.
 from src.security.classifier import (
     RiskClassifier,
     RiskClassificationResult,
+    classify_command_by_rules,
     classify_command_risk,
     get_classifier,
 )
@@ -26,6 +27,7 @@ __all__ = [
     # Classifier exports
     "RiskClassifier",
     "RiskClassificationResult",
+    "classify_command_by_rules",
     "classify_command_risk",
     "get_classifier",
     # Policy exports

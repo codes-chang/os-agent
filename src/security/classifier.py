@@ -141,6 +141,68 @@ SAFE_COMMANDS: set[str] = {
 }
 
 
+# Compiled patterns cache for the public classify_command_by_rules function
+_COMPILED_PATTERNS: Dict[RiskLevel, List[re.Pattern]] = {}
+
+
+def _compile_global_patterns() -> None:
+    """Compile regex patterns for efficient matching in classify_command_by_rules."""
+    global _COMPILED_PATTERNS
+    if not _COMPILED_PATTERNS:
+        for risk_level, patterns in RISK_PATTERNS.items():
+            _COMPILED_PATTERNS[risk_level] = [
+                re.compile(pattern, re.IGNORECASE) for pattern in patterns
+            ]
+
+
+def classify_command_by_rules(command: str) -> RiskLevel:
+    """Classify a command by risk level using rule-based patterns.
+
+    This is a public module-level function that performs rule-based
+    classification without requiring a RiskClassifier instance.
+
+    Args:
+        command: The command string to classify
+
+    Returns:
+        RiskLevel: The classified risk level (SAFE, LOW, MEDIUM, HIGH, or CRITICAL)
+
+    Example:
+        >>> classify_command_by_rules("rm -rf /etc")
+        <RiskLevel.CRITICAL>
+        >>> classify_command_by_rules("ls -la")
+        <RiskLevel.SAFE>
+    """
+    # Ensure patterns are compiled
+    _compile_global_patterns()
+
+    cmd_stripped = command.strip()
+
+    # Check for safe commands first
+    base_command = cmd_stripped.split()[0] if cmd_stripped else ""
+    if base_command in SAFE_COMMANDS:
+        if base_command == "systemctl":
+            return RiskLevel.SAFE if "status" in cmd_stripped else RiskLevel.LOW
+        return RiskLevel.SAFE
+
+    # Check risk patterns in order of severity
+    for risk_level in [
+        RiskLevel.CRITICAL,
+        RiskLevel.HIGH,
+        RiskLevel.MEDIUM,
+        RiskLevel.LOW,
+    ]:
+        if risk_level not in _COMPILED_PATTERNS:
+            continue
+
+        for pattern in _COMPILED_PATTERNS[risk_level]:
+            if pattern.search(command):
+                return risk_level
+
+    # Default to MEDIUM if no patterns match
+    return RiskLevel.MEDIUM
+
+
 class RiskClassificationResult(BaseModel):
     """Result of risk classification.
 
@@ -214,6 +276,20 @@ class RiskClassifier:
             ]
 
     def _is_safe_command(self, command: str) -> bool:
+        """Check if command matches known safe patterns."""
+        cmd_stripped = command.strip()
+
+        # Extract the base command (first word)
+        base_command = cmd_stripped.split()[0] if cmd_stripped else ""
+
+        # Direct match for base command
+        if base_command in SAFE_COMMANDS:
+            # Additional check for systemctl - only status is safe
+            if base_command == "systemctl":
+                return "status" in cmd_stripped
+            return True
+
+        return False
         """Check if command matches known safe patterns."""
         cmd_stripped = command.strip()
 
