@@ -12,32 +12,70 @@ from datetime import datetime
 from langchain_core.messages import HumanMessage, AIMessage
 
 from src.graph.state import AgentState, IntentType, RiskLevel
-from src.chains.intent import parse_intent, parse_intent_async, IntentChainResult
-from src.security.classifier import classify_command_risk, classify_command_by_rules
-from src.tools import (
-    disk_monitor_tool,
-    file_search_tool,
-    process_monitor_tool,
-    port_monitor_tool,
-    user_create_tool,
-    user_delete_tool,
-    environment_detect_tool,
-)
-from src.chains.response import format_response, format_template_response
+from src.security.classifier import classify_command_by_rules
 
 
 logger = logging.getLogger(__name__)
 
-# Intent to tool mapping
-INTENT_TO_TOOL = {
-    IntentType.DISK_MONITOR: disk_monitor_tool,
-    IntentType.FILE_SEARCH: file_search_tool,
-    IntentType.PROCESS_MONITOR: process_monitor_tool,
-    IntentType.PORT_MONITOR: port_monitor_tool,
-    IntentType.USER_CREATE: user_create_tool,
-    IntentType.USER_DELETE: user_delete_tool,
-    IntentType.ENVIRONMENT_DETECT: environment_detect_tool,
-}
+# Lazy imports to avoid circular dependencies
+def _get_parse_intent():
+    from src.chains.intent import parse_intent
+    return parse_intent
+
+
+def _get_parse_intent_async():
+    from src.chains.intent import parse_intent_async
+    return parse_intent_async
+
+
+def _get_format_template_response():
+    from src.chains.response import format_template_response
+    return format_template_response
+
+
+# Intent to tool mapping - lazy loaded
+_INTENT_TO_TOOL = None
+
+
+def _get_intent_to_tool():
+    global _INTENT_TO_TOOL
+    if _INTENT_TO_TOOL is None:
+        from src.tools import (
+            disk_monitor_tool,
+            file_search_tool,
+            process_monitor_tool,
+            port_monitor_tool,
+            user_create_tool,
+            user_delete_tool,
+            environment_detect_tool,
+        )
+        _INTENT_TO_TOOL = {
+            IntentType.DISK_MONITOR: disk_monitor_tool,
+            IntentType.FILE_SEARCH: file_search_tool,
+            IntentType.PROCESS_MONITOR: process_monitor_tool,
+            IntentType.PORT_MONITOR: port_monitor_tool,
+            IntentType.USER_CREATE: user_create_tool,
+            IntentType.USER_DELETE: user_delete_tool,
+            IntentType.ENVIRONMENT_DETECT: environment_detect_tool,
+        }
+    return _INTENT_TO_TOOL
+
+
+# Export INTENT_TO_TOOL as a property
+def get_intent_to_tool():
+    return _get_intent_to_tool()
+
+
+# For backward compatibility, create a lazy property
+class _IntentToToolProxy:
+    def __getitem__(self, key):
+        return _get_intent_to_tool()[key]
+
+    def get(self, key, default=None):
+        return _get_intent_to_tool().get(key, default)
+
+
+INTENT_TO_TOOL = _IntentToToolProxy()
 
 
 def intent_parser(state: AgentState) -> AgentState:
@@ -66,6 +104,7 @@ def intent_parser(state: AgentState) -> AgentState:
             }
 
         # Parse intent (synchronous)
+        parse_intent = _get_parse_intent()
         result = parse_intent(user_message)
 
         return {
@@ -111,6 +150,7 @@ async def intent_parser_async(state: AgentState) -> AgentState:
             }
 
         # Parse intent (asynchronous)
+        parse_intent_async = _get_parse_intent_async()
         result = await parse_intent_async(user_message)
 
         return {
@@ -292,7 +332,8 @@ async def tool_router(state: AgentState) -> AgentState:
         parameters = state["intent_parameters"]
 
         # Get the appropriate tool
-        tool = INTENT_TO_TOOL.get(intent)
+        intent_to_tool = _get_intent_to_tool()
+        tool = intent_to_tool.get(intent)
 
         if tool is None:
             if intent == IntentType.MULTI_STEP:
@@ -333,6 +374,7 @@ async def _execute_multi_step(state: AgentState) -> AgentState:
     Returns:
         Updated state with multi-step results
     """
+    parse_intent_async = _get_parse_intent_async()
     steps = state["intent_parameters"].get("steps", [])
     results = []
 
@@ -340,7 +382,8 @@ async def _execute_multi_step(state: AgentState) -> AgentState:
         try:
             # Parse each step as an intent
             step_result = await parse_intent_async(step)
-            tool = INTENT_TO_TOOL.get(step_result.intent)
+            intent_to_tool = _get_intent_to_tool()
+            tool = intent_to_tool.get(step_result.intent)
 
             if tool:
                 result = await tool.ainvoke(step_result.parameters)
@@ -386,6 +429,7 @@ def response_formatter(state: AgentState) -> AgentState:
         }
 
         # Format response
+        format_template_response = _get_format_template_response()
         response = format_template_response(
             intent=state["intent"],
             success=success,
