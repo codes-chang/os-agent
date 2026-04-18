@@ -18,6 +18,31 @@ from src.graph.state import IntentType, RiskLevel
 class TestFormatTemplateResponse:
     """Test template-based response formatting."""
 
+    def test_format_success_response(self):
+        """Test formatting a success response."""
+        result = format_template_response(
+            intent=IntentType.DISK_MONITOR,
+            success=True,
+            data={"path": "/", "used_percent": 75, "available_gb": 25},
+            error=None,
+        )
+
+        assert "disk" in result.lower()
+        assert "/" in result
+        assert "75" in result or "25" in result
+
+    def test_format_error_response(self):
+        """Test formatting an error response."""
+        result = format_template_response(
+            intent=IntentType.DISK_MONITOR,
+            success=False,
+            data={},
+            error="Permission denied",
+        )
+
+        assert "error" in result.lower() or "failed" in result.lower()
+        assert "permission" in result.lower()
+
     def test_template_response_disk_monitor_success(self):
         """Test template response for successful disk monitor."""
         result = format_template_response(

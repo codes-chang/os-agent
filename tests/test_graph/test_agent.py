@@ -47,35 +47,17 @@ class TestAgentInput:
         assert agent_input.server_username == "user"
 
 
-class TestAgentInput:
-    """Test AgentInput model."""
-
-    def test_agent_input_creation(self):
-        """Test creating an AgentInput instance."""
-        agent_input = AgentInput(
-            message="Check disk usage",
-            session_id="test-session-123",
-        )
-        assert agent_input.message == "Check disk usage"
-        assert agent_input.session_id == "test-session-123"
-
-    def test_agent_input_with_server_info(self):
-        """Test AgentInput with server information."""
-        agent_input = AgentInput(
-            message="Check disk usage",
-            session_id="test-session-123",
-            server_hostname="example.com",
-            server_port=22,
-            server_username="user",
-        )
-        assert agent_input.server_hostname == "example.com"
-        assert agent_input.server_port == 22
-        assert agent_input.server_username == "user"
-
-
 @pytest.mark.skipif(not LANGGRAPH_AVAILABLE, reason="langgraph not installed")
 class TestAgentWorkflow:
     """Test AgentWorkflow class."""
+
+    def test_agent_graph_structure(self):
+        """Test that agent graph has the correct structure."""
+        workflow = AgentWorkflow()
+        graph = workflow.get_graph()
+        assert graph is not None
+        # Verify graph is compiled
+        assert hasattr(graph, 'nodes')
 
     def test_agent_workflow_creation(self):
         """Test creating an AgentWorkflow instance."""

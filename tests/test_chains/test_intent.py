@@ -59,6 +59,20 @@ class TestParseIntent:
         mock_llm = MagicMock(spec=ChatOpenAI)
         return mock_llm
 
+    def test_parse_simple_disk_intent(self, mock_llm):
+        """Test parsing a simple disk intent."""
+        # Mock the LLM response
+        mock_llm.invoke.return_value = AIMessage(
+            content='{"intent": "disk_monitor", "parameters": {"path": "/"}, "confidence": 0.95, "reasoning": "User wants to check disk usage"}'
+        )
+
+        result = parse_intent("Check disk usage for /", llm=mock_llm)
+
+        assert result.intent == IntentType.DISK_MONITOR
+        assert result.parameters == {"path": "/"}
+        assert result.confidence == 0.95
+        assert "disk usage" in result.reasoning.lower()
+
     def test_parse_intent_disk_monitor(self, mock_llm):
         """Test parsing a disk monitor intent."""
         # Mock the LLM response
@@ -110,6 +124,18 @@ class TestParseIntent:
         assert result.parameters["port"] == 80
         assert result.confidence == 0.88
 
+    def test_parse_user_creation_intent(self, mock_llm):
+        """Test parsing a user creation intent."""
+        mock_llm.invoke.return_value = AIMessage(
+            content='{"intent": "user_create", "parameters": {"username": "john", "home_dir": "/home/john"}, "confidence": 0.95, "reasoning": "User wants to create a new user"}'
+        )
+
+        result = parse_intent("Create a new user named john", llm=mock_llm)
+
+        assert result.intent == IntentType.USER_CREATE
+        assert result.parameters["username"] == "john"
+        assert result.confidence == 0.95
+
     def test_parse_intent_user_create(self, mock_llm):
         """Test parsing a user creation intent."""
         mock_llm.invoke.return_value = AIMessage(
@@ -145,6 +171,18 @@ class TestParseIntent:
         assert result.intent == IntentType.ENVIRONMENT_DETECT
         assert result.parameters == {}
         assert result.confidence == 0.9
+
+    def test_parse_multi_step_intent(self, mock_llm):
+        """Test parsing a multi-step intent."""
+        mock_llm.invoke.return_value = AIMessage(
+            content='{"intent": "multi_step", "parameters": {"steps": ["check_disk", "check_memory"]}, "confidence": 0.85, "reasoning": "User wants multiple operations"}'
+        )
+
+        result = parse_intent("Check disk and memory usage", llm=mock_llm)
+
+        assert result.intent == IntentType.MULTI_STEP
+        assert "steps" in result.parameters
+        assert result.confidence == 0.85
 
     def test_parse_intent_multi_step(self, mock_llm):
         """Test parsing a multi-step intent."""
