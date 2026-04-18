@@ -290,20 +290,6 @@ class RiskClassifier:
             return True
 
         return False
-        """Check if command matches known safe patterns."""
-        cmd_stripped = command.strip()
-
-        # Extract the base command (first word)
-        base_command = cmd_stripped.split()[0] if cmd_stripped else ""
-
-        # Direct match for base command
-        if base_command in SAFE_COMMANDS:
-            # Additional check for systemctl - only status is safe
-            if base_command == "systemctl":
-                return "status" in cmd_stripped
-            return True
-
-        return False
 
     def _classify_by_rules(self, command: str) -> Optional[RiskClassificationResult]:
         """Classify command using rule-based patterns.
