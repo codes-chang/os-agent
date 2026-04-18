@@ -1,0 +1,85 @@
+risk_levels:
+  SAFE:
+    description: "Operations that are read-only and have no side effects"
+    confirmation_required: false
+    example_operations:
+      - "Check disk usage"
+      - "List files in a directory"
+      - "View process status"
+      - "Check port status"
+      - "Read file contents"
+
+  LOW:
+    description: "Operations that modify non-critical data or create new resources"
+    confirmation_required: false
+    example_operations:
+      - "Create a new regular user"
+      - "Create empty files"
+      - "Create new directories"
+      - "Send test queries"
+
+  MEDIUM:
+    description: "Operations that modify system state or affect existing resources"
+    confirmation_required: true
+    example_operations:
+      - "Delete files or directories"
+      - "Modify system configuration files"
+      - "Stop or restart services"
+      - "Create users with elevated privileges"
+      - "Modify file permissions"
+
+  HIGH:
+    description: "Operations that can significantly impact system stability or data"
+    confirmation_required: true
+    example_operations:
+      - "Delete user accounts"
+      - "Format disks or partitions"
+      - "Modify critical system configurations"
+      - "Stop critical system services"
+      - "Bulk file deletion operations"
+
+  CRITICAL:
+    description: "Operations that can cause irreversible data loss or system damage"
+    confirmation_required: true
+    example_operations:
+      - "Delete system users"
+      - "Modify bootloader configuration"
+      - "Remove kernel modules"
+      - "Delete entire directory trees"
+      - "Shutdown or reboot the system"
+
+operation_rules:
+  user_management:
+    - pattern: "create.*user"
+      risk_level: "LOW"
+      conditions:
+        - username != "root"
+        - username not in ["admin", "system"]
+    - pattern: "delete.*user"
+      risk_level: "HIGH"
+      conditions:
+        - username != "root"
+      escalation:
+        - if: "username in ['admin', 'system']"
+          then: "CRITICAL"
+        - if: "username == 'root'"
+          then: "BLOCKED"
+
+  file_operations:
+    - pattern: "delete.*file"
+      risk_level: "MEDIUM"
+      conditions:
+        - path not in blocked_paths
+        - file_count <= max_file_delete_batch
+      escalation:
+        - if: "file_count > max_file_delete_batch"
+          then: "HIGH"
+        - if: "path in blocked_paths"
+          then: "CRITICAL"
+    - pattern: "modify.*config"
+      risk_level: "MEDIUM"
+      escalation:
+        - if: "path contains '/etc/systemd'"
+          then: "HIGH"
+        - if: "path contains '/etc/shadow' or path contains '/etc/passwd'"
+          then: "BLOCKED"
