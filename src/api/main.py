@@ -15,7 +15,7 @@ from datetime import datetime
 from typing import Dict, Any, Optional, List
 from uuid import uuid4
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, status, Depends
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, status, Depends, File, Form, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
@@ -349,34 +349,87 @@ async def delete_server(server_id: str) -> None:
 
 
 @app.post("/api/v1/voice/transcribe", response_model=VoiceTranscriptionResponse, tags=["Voice"])
-async def transcribe_voice(request: VoiceTranscriptionRequest) -> VoiceTranscriptionResponse:
-    """Transcribe audio input to text.
+async def transcribe_voice(
+    audio_data: UploadFile = File(..., description="Audio file to transcribe"),
+    language: str = Form("zh", description="Language code for transcription")
+) -> VoiceTranscriptionResponse:
+    """Transcribe audio input to text using Baidu Speech Recognition.
 
-    This endpoint accepts audio data and returns transcribed text.
-    This is a placeholder implementation - in production, integrate
-    with a speech-to-text service.
+    This endpoint accepts audio file upload (multipart/form-data) and returns transcribed text.
 
     Args:
-        request: Voice transcription request with audio data
+        audio_data: Uploaded audio file
+        language: Language code (zh for Chinese, en for English, default: zh)
 
     Returns:
         Transcribed text with confidence score
     """
-    # Placeholder implementation
-    # In production, integrate with:
-    # - OpenAI Whisper API
-    # - Google Speech-to-Text
-    # - Azure Speech Services
-    # - Local Whisper model
+    from src.utils.config import settings
+    from src.services.baidu_speech import get_baidu_speech_client
 
-    logger.info(f"Received voice transcription request, audio size: {len(request.audio_data)} bytes")
+    # Check if voice is enabled
+    if not settings.voice.enabled:
+        return VoiceTranscriptionResponse(
+            text="语音功能未启用。",
+            confidence=0.0,
+            language=language,
+        )
 
-    # Return placeholder response
-    return VoiceTranscriptionResponse(
-        text="Voice transcription not yet implemented. Please use text input.",
-        confidence=0.0,
-        language=request.language or "en",
-    )
+    # Read audio data
+    content = await audio_data.read()
+    logger.info(f"Received voice transcription request, file: {audio_data.filename}, size: {len(content)} bytes")
+
+    if len(content) < 1000:
+        logger.warning(f"Audio file too small: {len(content)} bytes")
+        return VoiceTranscriptionResponse(
+            text="录音数据太小，请重新录音并说话至少 1-2 秒。",
+            confidence=0.0,
+            language=language,
+        )
+
+    # Detect format from filename
+    audio_format = "webm"  # Default format from browser
+    if audio_data.filename:
+        if audio_data.filename.endswith(".mp3"):
+            audio_format = "mp3"
+        elif audio_data.filename.endswith(".wav"):
+            audio_format = "wav"
+        elif audio_data.filename.endswith(".webm"):
+            audio_format = "webm"
+        elif audio_data.filename.endswith(".ogg"):
+            audio_format = "ogg"
+
+    try:
+        # Get Baidu speech client and transcribe
+        client = get_baidu_speech_client()
+        result = await client.transcribe(
+            audio_data=content,
+            format=audio_format,
+            rate=16000,  # Common sample rate for web audio
+            language=language,
+        )
+
+        if result["success"]:
+            return VoiceTranscriptionResponse(
+                text=result["text"],
+                confidence=result["confidence"],
+                language=language,
+            )
+        else:
+            # Return the error as text
+            return VoiceTranscriptionResponse(
+                text=f"语音识别失败：{result.get('error', '未知错误')}",
+                confidence=0.0,
+                language=language,
+            )
+
+    except Exception as e:
+        logger.error(f"Voice transcription error: {e}")
+        return VoiceTranscriptionResponse(
+            text=f"语音识别出错：{str(e)}",
+            confidence=0.0,
+            language=language,
+        )
 
 
 @app.websocket("/ws/chat")

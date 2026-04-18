@@ -46,6 +46,7 @@ export default function ChatInterface({ sessionId }: Props) {
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const wsRef = useRef<WebSocket | null>(null)
   const mediaRecorderRef = useRef<MediaRecorder | null>(null)
+  const audioChunksRef = useRef<Blob[]>([])  // Store audio chunks across recordings
 
   // Auto-scroll to bottom
   const scrollToBottom = () => {
@@ -89,6 +90,12 @@ export default function ChatInterface({ sessionId }: Props) {
 
     return () => {
       wsRef.current?.close()
+      // Clean up MediaRecorder
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state === 'recording') {
+        mediaRecorderRef.current.stop()
+      }
+      mediaRecorderRef.current = null
+      audioChunksRef.current = []
     }
   }, [])
 
@@ -196,25 +203,88 @@ export default function ChatInterface({ sessionId }: Props) {
 
   const startVoiceRecording = async () => {
     try {
+      // Stop any existing recording
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state === 'recording') {
+        mediaRecorderRef.current.stop()
+      }
+
+      // Clear any previous chunks
+      audioChunksRef.current = []
+
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
-      mediaRecorderRef.current = new MediaRecorder(stream)
-      const audioChunks: Blob[] = []
+
+      // Store for cleanup
+      const currentStream = stream
+
+      // Try to use a format supported by Baidu API directly
+      let mimeType = 'audio/webm;codecs=opus'
+      let fileExtension = 'webm'
+
+      // Check browser support for different formats
+      const types = [
+        'audio/webm;codecs=opus',
+        'audio/webm',
+        'audio/ogg;codecs=opus',
+        'audio/mp4',
+        'audio/mpeg',
+      ]
+
+      for (const type of types) {
+        if (MediaRecorder.isTypeSupported(type)) {
+          mimeType = type
+          if (type.includes('mp4') || type.includes('mpeg')) {
+            fileExtension = 'mp3'
+          } else if (type.includes('ogg')) {
+            fileExtension = 'ogg'
+          } else {
+            fileExtension = 'webm'
+          }
+          break
+        }
+      }
+
+      console.log(`Using MIME type: ${mimeType}`)
+
+      mediaRecorderRef.current = new MediaRecorder(stream, { mimeType })
 
       mediaRecorderRef.current.ondataavailable = (event) => {
-        audioChunks.push(event.data)
+        if (event.data && event.data.size > 0) {
+          audioChunksRef.current.push(event.data)
+          console.log(`Received audio chunk: ${event.data.size} bytes, total: ${audioChunksRef.current.length} chunks`)
+        }
       }
 
       mediaRecorderRef.current.onstop = async () => {
-        const audioBlob = new Blob(audioChunks, { type: 'audio/webm' })
-        await transcribeAudio(audioBlob)
-        stream.getTracks().forEach((track) => track.stop())
+        const chunks = audioChunksRef.current
+        console.log(`Recording stopped. Total chunks: ${chunks.length}`)
+
+        // Give MediaRecorder time to finalize
+        await new Promise(resolve => setTimeout(resolve, 300))
+
+        const audioBlob = new Blob(chunks, { type: mimeType })
+        console.log(`Final blob size: ${audioBlob.size} bytes, type: ${audioBlob.type}`)
+
+        // Clear chunks for next recording
+        audioChunksRef.current = []
+
+        if (audioBlob.size < 2000) {
+          console.error('Audio blob too small!')
+          alert('录音数据太小，请重新录音并说话至少 2-3 秒。')
+          currentStream.getTracks().forEach((track) => track.stop())
+          setIsRecording(false)
+          return
+        }
+
+        await transcribeAudio(audioBlob, fileExtension)
+        currentStream.getTracks().forEach((track) => track.stop())
       }
 
+      // Start without timeslice - let browser decide when to deliver chunks
       mediaRecorderRef.current.start()
       setIsRecording(true)
     } catch (error) {
       console.error('Failed to access microphone:', error)
-      alert('Could not access microphone. Please check permissions.')
+      alert('无法访问麦克风，请检查权限。')
     }
   }
 
@@ -225,11 +295,11 @@ export default function ChatInterface({ sessionId }: Props) {
     }
   }
 
-  const transcribeAudio = async (audioBlob: Blob) => {
+  const transcribeAudio = async (audioBlob: Blob, fileExtension: string = 'webm') => {
     try {
       const formData = new FormData()
-      formData.append('audio_data', audioBlob, 'audio.webm')
-      formData.append('language', 'en')
+      formData.append('audio_data', audioBlob, `audio.${fileExtension}`)
+      formData.append('language', 'zh')  // Use Chinese for speech recognition
 
       const response = await fetch('/api/v1/voice/transcribe', {
         method: 'POST',
