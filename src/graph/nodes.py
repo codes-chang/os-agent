@@ -47,6 +47,7 @@ def _get_intent_to_tool():
             port_monitor_tool,
             user_create_tool,
             user_delete_tool,
+            user_list_tool,
             environment_detect_tool,
         )
         _INTENT_TO_TOOL = {
@@ -56,6 +57,7 @@ def _get_intent_to_tool():
             IntentType.PORT_MONITOR: port_monitor_tool,
             IntentType.USER_CREATE: user_create_tool,
             IntentType.USER_DELETE: user_delete_tool,
+            IntentType.USER_LIST: user_list_tool,
             IntentType.ENVIRONMENT_DETECT: environment_detect_tool,
         }
     return _INTENT_TO_TOOL
@@ -185,12 +187,26 @@ def safety_check(state: AgentState) -> AgentState:
 
         # Build a representative command for risk assessment
         command = _build_command_from_intent(intent, parameters)
+        logger.info(f"Safety check: intent={intent}, command={command}")
 
         # Classify the risk using the synchronous rule-based function
         risk_level = classify_command_by_rules(command)
+        logger.info(f"Risk level: {risk_level}")
 
-        # Determine if confirmation is required based on risk level
-        confirmation_required = risk_level >= RiskLevel.MEDIUM
+        # For read-only operations (disk, file search, process, port, user list, env detect), don't require confirmation
+        # Only require confirmation for user operations and higher risk activities
+        safe_intents = {
+            IntentType.DISK_MONITOR,
+            IntentType.FILE_SEARCH,
+            IntentType.PROCESS_MONITOR,
+            IntentType.PORT_MONITOR,
+            IntentType.USER_LIST,
+            IntentType.ENVIRONMENT_DETECT,
+        }
+        if intent in safe_intents and risk_level in (RiskLevel.SAFE, RiskLevel.LOW):
+            confirmation_required = False
+        else:
+            confirmation_required = risk_level >= RiskLevel.HIGH
 
         return {
             **state,
@@ -238,6 +254,8 @@ def _build_command_from_intent(intent: IntentType, parameters: Dict[str, Any]) -
     elif intent == IntentType.USER_DELETE:
         username = parameters.get("username", "")
         return f"userdel {username}" if username else "userdel"
+    elif intent == IntentType.USER_LIST:
+        return "cat /etc/passwd"
     elif intent == IntentType.ENVIRONMENT_DETECT:
         return "uname -a"
     else:
@@ -301,13 +319,13 @@ def task_planner(state: AgentState) -> AgentState:
         steps = parameters.get("steps", [])
         plan = [{"step": i + 1, "action": step} for i, step in enumerate(steps)]
     else:
-        # Single step operation
+        # Single step operation - store tool name (not the tool object) for serialization
         plan = [
             {
                 "step": 1,
                 "action": intent.value,
                 "parameters": parameters,
-                "tool": INTENT_TO_TOOL.get(intent, "unknown"),
+                "tool": intent.value,  # Store intent value as tool reference, not the tool object
             }
         ]
 
@@ -349,10 +367,26 @@ async def tool_router(state: AgentState) -> AgentState:
         # Invoke the tool
         result = await tool.ainvoke(parameters)
 
-        # Store the result
+        # Convert tool result to API-compatible format
+        # The API expects tool results with: tool_name, command, success, exit_code, stdout, stderr, duration_ms
+        # But also needs to preserve the original tool output for response formatting
+        api_result = {
+            "tool_name": tool.name,
+            "command": result.get("command", ""),
+            "success": result.get("success", False),
+            "exit_code": 0 if result.get("success") else -1,
+            "stdout": str(result.get("stdout", result.get("summary", ""))),
+            "stderr": result.get("error", ""),
+            "duration_ms": result.get("duration_ms", 0),
+        }
+
+        # Store both the API format and the original data for response formatting
+        # We'll add a "_raw" field with the original tool result
+        api_result["_raw"] = result
+
         return {
             **state,
-            "tool_results": [result] if isinstance(result, dict) else [],
+            "tool_results": [api_result],
             "current_step": state["current_step"] + 1,
         }
 
@@ -416,8 +450,16 @@ def response_formatter(state: AgentState) -> AgentState:
                 user_message = msg.content
                 break
 
-        # Determine success
+        # Determine success by checking tool results
+        # Success if: no error AND at least one tool result succeeded
         success = state["error"] is None
+        if success and state.get("tool_results"):
+            # Check if any tool actually succeeded
+            any_tool_success = any(
+                tr.get("success", False) for tr in state["tool_results"]
+            )
+            success = any_tool_success
+
         error = state["error"]
 
         # Prepare data

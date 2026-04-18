@@ -44,7 +44,10 @@ Your task is to analyze user requests and classify them into one of the followin
 6. user_delete - User wants to delete a user account
    Parameters to extract: username (required), remove_home (optional, default: false)
 
-7. environment_detect - User wants to know system information (OS, distribution, kernel, etc.)
+7. user_list - User wants to list existing users, see what users are on the system, or query user information
+   Parameters to extract: (none required), may include filter (optional) to filter users
+
+8. environment_detect - User wants to know system information (OS, distribution, kernel, etc.)
    Parameters to extract: (none required, may include specific_info)
 
 8. multi_step - User wants to perform multiple operations or a complex workflow
@@ -154,11 +157,19 @@ def _create_llm(
     if timeout is None:
         timeout = settings.llm.timeout
 
-    return ChatOpenAI(
-        model=model,
-        temperature=temperature,
-        timeout=timeout,
-    )
+    kwargs = {
+        "model": model,
+        "temperature": temperature,
+        "timeout": timeout,
+    }
+
+    # Add API key and base URL if configured
+    if settings.llm.api_key:
+        kwargs["api_key"] = settings.llm.api_key
+    if settings.llm.api_base:
+        kwargs["base_url"] = settings.llm.api_base
+
+    return ChatOpenAI(**kwargs)
 
 
 def parse_intent(
@@ -227,9 +238,13 @@ def parse_intent(
             logger.warning(f"Unknown intent type: {intent_str}")
             intent = IntentType.UNKNOWN
 
+        # Clean parameters: remove None values to let schema defaults apply
+        raw_params = raw_result.get("parameters", {})
+        cleaned_params = {k: v for k, v in raw_params.items() if v is not None}
+
         return IntentChainResult(
             intent=intent,
-            parameters=raw_result.get("parameters", {}),
+            parameters=cleaned_params,
             confidence=float(raw_result.get("confidence", 0.5)),
             reasoning=raw_result.get("reasoning", ""),
         )
@@ -303,9 +318,13 @@ async def parse_intent_async(
             logger.warning(f"Unknown intent type: {intent_str}")
             intent = IntentType.UNKNOWN
 
+        # Clean parameters: remove None values to let schema defaults apply
+        raw_params = raw_result.get("parameters", {})
+        cleaned_params = {k: v for k, v in raw_params.items() if v is not None}
+
         return IntentChainResult(
             intent=intent,
-            parameters=raw_result.get("parameters", {}),
+            parameters=cleaned_params,
             confidence=float(raw_result.get("confidence", 0.5)),
             reasoning=raw_result.get("reasoning", ""),
         )

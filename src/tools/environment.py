@@ -32,7 +32,7 @@ async def environment_detect() -> Dict[str, Any]:
             - raw_data: Raw command outputs
             - duration_ms: Total execution time in milliseconds
     """
-    ssh_pool = get_ssh_pool()
+    ssh_pool = await get_ssh_pool()
 
     commands = {
         "os_release": "cat /etc/os-release 2>/dev/null || cat /etc/issue",
@@ -93,6 +93,7 @@ async def environment_detect() -> Dict[str, Any]:
 # Create the LangChain tool
 environment_detect_tool = StructuredTool.from_function(
     func=environment_detect,
+    coroutine=environment_detect,
     name="environment_detect",
     description=(
         "Detect the operating system environment and available commands. "

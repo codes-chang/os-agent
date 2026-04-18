@@ -6,10 +6,14 @@ including connection pooling and error handling.
 
 import asyncio
 import time
+import logging
 from typing import List, Optional, Dict, Any, TypedDict
 from contextlib import asynccontextmanager
 
 import asyncssh
+
+
+logger = logging.getLogger(__name__)
 
 
 class SSHError(Exception):
@@ -91,7 +95,16 @@ class SSHClient:
             # Prepare connection parameters
             client_keys = None
             if self.key_path:
-                client_keys = [asyncssh.read_private_key(self.key_path)]
+                # Expand ~ to user home directory
+                import os
+                expanded_path = os.path.expanduser(self.key_path)
+                # Only try to read the key if the file exists
+                if os.path.exists(expanded_path):
+                    try:
+                        client_keys = [asyncssh.read_private_key(expanded_path)]
+                    except Exception as e:
+                        # Key file exists but can't be read, fall back to password
+                        logger.warning(f"Failed to read SSH key {expanded_path}: {e}, using password")
 
             # Attempt connection
             self._conn = await asyncio.wait_for(
@@ -460,7 +473,7 @@ async def get_ssh_pool() -> SSHClientPool:
                     username=settings.ssh.username or "",
                     password=settings.ssh.password,
                     key_path=settings.ssh.key_path,
-                    max_connections=settings.ssh.max_connections,
+                    max_connections=1,  # Use single connection for stability
                     connection_timeout=settings.ssh.connection_timeout,
                     command_timeout=settings.ssh.command_timeout,
                 )

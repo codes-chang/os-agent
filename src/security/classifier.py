@@ -262,11 +262,19 @@ class RiskClassifier:
 
     def _create_llm(self) -> ChatOpenAI:
         """Create an LLM instance from settings."""
-        return ChatOpenAI(
-            model=settings.llm.model,
-            temperature=settings.llm.temperature,
-            timeout=settings.llm.timeout,
-        )
+        kwargs = {
+            "model": settings.llm.model,
+            "temperature": settings.llm.temperature,
+            "timeout": settings.llm.timeout,
+        }
+
+        # Add API key and base URL if configured
+        if settings.llm.api_key:
+            kwargs["api_key"] = settings.llm.api_key
+        if settings.llm.api_base:
+            kwargs["base_url"] = settings.llm.api_base
+
+        return ChatOpenAI(**kwargs)
 
     def _compile_patterns(self) -> None:
         """Compile regex patterns for efficient matching."""

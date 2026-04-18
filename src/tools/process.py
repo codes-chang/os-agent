@@ -63,7 +63,7 @@ async def process_monitor(
             - error: Error message if operation failed
             - duration_ms: Execution time in milliseconds
     """
-    ssh_pool = get_ssh_pool()
+    ssh_pool = await get_ssh_pool()
 
     # Build ps command
     cmd_parts = ["ps", "aux"]
@@ -141,9 +141,9 @@ async def port_monitor(
     state: Optional[str] = None,
     port: Optional[int] = None,
 ) -> Dict[str, Any]:
-    """Monitor network ports and connections using ss or netstat command.
+    """Monitor network ports and connections using ss command.
 
-    Returns information about listening ports and active connections.
+    Uses /proc filesystem to match port to process without requiring root.
 
     Args:
         protocol: Filter by protocol: 'tcp' or 'udp'
@@ -159,22 +159,29 @@ async def port_monitor(
             - error: Error message if operation failed
             - duration_ms: Execution time in milliseconds
     """
-    ssh_pool = get_ssh_pool()
+    ssh_pool = await get_ssh_pool()
 
-    # Try ss first, fall back to netstat
-    try:
-        # Check if ss is available
-        check_result = await ssh_pool.execute("which ss")
-        use_ss = check_result["success"]
-    except Exception:
-        use_ss = False
+    # Common services by port for fallback identification
+    common_services = {
+        21: "ftp",
+        22: "ssh",
+        80: "http",
+        443: "https",
+        3306: "mysql",
+        5432: "postgresql",
+        6379: "redis",
+        27017: "mongodb",
+        9200: "elasticsearch",
+        5672: "rabbitmq",
+        8080: "http-proxy",
+        8000: "http-alt",
+        3000: "nodejs",
+        1521: "oracle",
+        1522: "oracle",
+    }
 
-    if use_ss:
-        cmd_parts = ["ss", "-tlnp" if not protocol or protocol == "tcp" else "-ulnp"]
-        command = " ".join(cmd_parts)
-    else:
-        cmd_parts = ["netstat", "-tlnp" if not protocol or protocol == "tcp" else "-ulnp"]
-        command = " ".join(cmd_parts)
+    proto_flag = 't' if not protocol or protocol == 'tcp' else 'u'
+    command = f"ss -{proto_flag}ln"
 
     logger.info(f"Executing port monitor: {command}")
 
@@ -188,47 +195,86 @@ async def port_monitor(
                 "command": command,
             }
 
-        # Parse output (simplified - full parsing would be more complex)
+        # Parse ss output to get listening ports
         lines = result["stdout"].strip().split("\n")
-        ports = []
+        port_entries = []
 
         for line in lines:
-            # Simple parsing - look for LISTEN lines
-            if "LISTEN" not in line:
+            if "LISTEN" not in line or line.startswith("Netid") or line.startswith("State"):
                 continue
 
-            # Extract port info (simplified)
             parts = line.split()
-            if len(parts) >= 5:
-                addr = parts[3] if len(parts) > 3 else ""
-                pid_info = parts[-1] if parts else ""
+            if len(parts) < 4:
+                continue
 
-                # Parse address for port
-                if ":" in addr:
-                    _, port_str = addr.rsplit(":", 1)
-                    try:
+            local_addr = parts[3]
+            port_num = None
+
+            if ":" in local_addr:
+                try:
+                    addr_parts = local_addr.rsplit(":", 1)
+                    port_str = addr_parts[1].rstrip("*").strip("[]")
+                    if port_str and port_str.isdigit():
                         port_num = int(port_str)
-                    except (ValueError, IndexError):
-                        port_num = None
-                else:
-                    port_num = None
+                except (ValueError, IndexError):
+                    pass
 
-                # Apply filters
-                if port and port_num != port:
-                    continue
+            # Apply filters
+            if port is not None and port_num != port:
+                continue
 
-                ports.append({
-                    "address": addr,
+            if port_num is not None:
+                port_entries.append({
+                    "address": local_addr,
                     "port": port_num,
                     "state": "LISTEN",
-                    "process": pid_info,
                 })
+
+        # Build a script to match ports to processes using /proc/net/tcp
+        # This works without root by reading /proc filesystem
+        ports_with_info = []
+        for entry in port_entries:
+            port_num = entry["port"]
+            process_info = "unknown"
+
+            # Try to find process using /proc/net/tcp (hex port format)
+            hex_port = f"{port_num:04X}"
+
+            # Script to find which process is using this port
+            script = f'''
+for pid in $(ls -1 /proc 2>/dev/null | grep -E '^[0-9]+$'); do
+    if [ -f "/proc/$pid/net/tcp" ]; then
+        if grep -q ":{hex_port} " /proc/$pid/net/tcp 2>/dev/null; then
+            cat /proc/$pid/comm 2>/dev/null && exit 0
+        fi
+    fi
+    if [ -f "/proc/$pid/net/tcp6" ]; then
+        if grep -q ":{hex_port} " /proc/$pid/net/tcp6 2>/dev/null; then
+            cat /proc/$pid/comm 2>/dev/null && exit 0
+        fi
+    fi
+done
+echo ""
+'''
+
+            script_result = await ssh_pool.execute(script)
+            if script_result["success"] and script_result["stdout"].strip():
+                process_info = script_result["stdout"].strip()
+            elif port_num in common_services:
+                process_info = f"{common_services[port_num]} (standard)"
+
+            ports_with_info.append({
+                "address": entry["address"],
+                "port": port_num,
+                "state": "LISTEN",
+                "process": process_info,
+            })
 
         return {
             "success": True,
             "command": command,
-            "ports": ports,
-            "count": len(ports),
+            "ports": ports_with_info,
+            "count": len(ports_with_info),
             "duration_ms": result["duration_ms"],
         }
 
@@ -244,6 +290,7 @@ async def port_monitor(
 # Create the LangChain tools
 process_monitor_tool = StructuredTool.from_function(
     func=process_monitor,
+    coroutine=process_monitor,
     name="process_monitor",
     description=(
         "Monitor running processes. Returns PID, user, CPU usage, memory usage, and command. "
@@ -255,6 +302,7 @@ process_monitor_tool = StructuredTool.from_function(
 
 port_monitor_tool = StructuredTool.from_function(
     func=port_monitor,
+    coroutine=port_monitor,
     name="port_monitor",
     description=(
         "Monitor network ports and connections. Returns listening ports and active connections. "

@@ -83,7 +83,7 @@ async def disk_monitor(
             - error: Error message if operation failed
             - duration_ms: Execution time in milliseconds
     """
-    ssh_pool = get_ssh_pool()
+    ssh_pool = await get_ssh_pool()
 
     # Build command
     cmd_parts = ["df"]
@@ -137,6 +137,7 @@ async def disk_monitor(
 # Create the LangChain tool
 disk_monitor_tool = StructuredTool.from_function(
     func=disk_monitor,
+    coroutine=disk_monitor,
     name="disk_monitor",
     description=(
         "Check disk usage for a given path or mount point. "

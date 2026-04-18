@@ -55,6 +55,7 @@ class IntentType(str, Enum):
     PORT_MONITOR = "port_monitor"
     USER_CREATE = "user_create"
     USER_DELETE = "user_delete"
+    USER_LIST = "user_list"
     ENVIRONMENT_DETECT = "environment_detect"
     MULTI_STEP = "multi_step"
     UNKNOWN = "unknown"

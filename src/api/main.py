@@ -10,6 +10,7 @@ This module provides the main FastAPI application with endpoints for:
 """
 
 import logging
+from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Dict, Any, Optional, List
 from uuid import uuid4
@@ -42,6 +43,14 @@ pending_confirmations: Dict[str, Dict[str, Any]] = {}
 audit_logs: List[Dict[str, Any]] = []
 
 
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Manage application lifespan events."""
+    logger.info("OS Agent API starting up...")
+    yield
+    logger.info("OS Agent API shutting down...")
+
+
 # Initialize FastAPI app
 app = FastAPI(
     title="OS Agent API",
@@ -49,6 +58,7 @@ app = FastAPI(
     version="0.1.0",
     docs_url="/docs",
     redoc_url="/redoc",
+    lifespan=lifespan,
 )
 
 # Configure CORS
@@ -442,18 +452,6 @@ async def websocket_chat(websocket: WebSocket) -> None:
     except Exception as e:
         get_manager.disconnect(websocket)
         logger.error(f"WebSocket error: {e}", exc_info=True)
-
-
-@app.on_event("startup")
-async def startup_event():
-    """Run application startup tasks."""
-    logger.info("OS Agent API starting up...")
-
-
-@app.on_event("shutdown")
-async def shutdown_event():
-    """Run application shutdown tasks."""
-    logger.info("OS Agent API shutting down...")
 
 
 __all__ = ["app"]

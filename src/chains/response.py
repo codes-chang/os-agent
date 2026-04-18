@@ -30,10 +30,7 @@ _RESPONSE_TEMPLATES = {
         "error": "I encountered an error while checking disk usage: {error}",
     },
     IntentType.FILE_SEARCH: {
-        "success": (
-            "I found {matches} {match_type} matching '{pattern}' in {location}. "
-            "{summary}"
-        ),
+        "success": "{summary}",  # Will be dynamically generated
         "error": "I encountered an error while searching for files: {error}",
     },
     IntentType.PROCESS_MONITOR: {
@@ -56,6 +53,17 @@ _RESPONSE_TEMPLATES = {
             "{additional_info}"
         ),
         "error": "I encountered an error while creating the user: {error}",
+    },
+    IntentType.USER_DELETE: {
+        "success": (
+            "I've successfully deleted the user '{username}'. "
+            "{additional_info}"
+        ),
+        "error": "I encountered an error while deleting the user: {error}",
+    },
+    IntentType.USER_LIST: {
+        "success": "{user_info}",  # Will be dynamically generated
+        "error": "I encountered an error while listing users: {error}",
     },
     IntentType.USER_DELETE: {
         "success": (
@@ -154,11 +162,19 @@ def _create_llm(
     if timeout is None:
         timeout = settings.llm.timeout
 
-    return ChatOpenAI(
-        model=model,
-        temperature=temperature,
-        timeout=timeout,
-    )
+    kwargs = {
+        "model": model,
+        "temperature": temperature,
+        "timeout": timeout,
+    }
+
+    # Add API key and base URL if configured
+    if settings.llm.api_key:
+        kwargs["api_key"] = settings.llm.api_key
+    if settings.llm.api_base:
+        kwargs["base_url"] = settings.llm.api_base
+
+    return ChatOpenAI(**kwargs)
 
 
 def _format_data_value(data: Dict[str, Any], key: str, default: str = "") -> str:
@@ -214,45 +230,307 @@ def format_template_response(
     try:
         # Format template based on intent type
         if intent == IntentType.DISK_MONITOR and success:
-            return template.format(
-                path=_format_data_value(data, "path", "/"),
-                used_percent=_format_data_value(data, "used_percent", "N/A"),
-                available_gb=_format_data_value(data, "available_gb", "N/A"),
-            )
+            # Format disk usage from tool_results
+            tool_results = data.get("tool_results", [])
+            if tool_results and isinstance(tool_results, list) and len(tool_results) > 0:
+                api_result = tool_results[0]
+                raw_result = api_result.get("_raw", api_result) if isinstance(api_result, dict) else api_result
+
+                if isinstance(raw_result, dict) and raw_result.get("success"):
+                    disk_usage = raw_result.get("disk_usage", [])
+                    if disk_usage:
+                        # Get the most relevant filesystem (usually root or the one with most usage)
+                        fs = disk_usage[0]
+                        mount_point = fs.get("mount_point", "/")
+                        avail_gb = fs.get("avail_gb", 0)
+                        used_percent = fs.get("percent_used", "N/A")
+                        total_gb = fs.get("total_gb", 0)
+
+                        # Generate natural response
+                        if used_percent != "N/A":
+                            used_percent_val = float(used_percent) if isinstance(used_percent, (int, float)) else 0
+                            if used_percent_val > 90:
+                                status = "⚠️ 磁盘空间紧张！"
+                            elif used_percent_val > 70:
+                                status = "⚡ 磁盘使用率较高"
+                            else:
+                                status = "✅ 磁盘空间充足"
+
+                            return (f"{status}\n\n"
+                                   f"挂载点: `{mount_point}`\n"
+                                   f"使用率: **{used_percent}%**\n"
+                                   f"可用空间: **{avail_gb}GB** / 总共 {total_gb}GB")
+            # Fallback
+            return "磁盘信息获取成功，但无法解析详细数据。"
         elif intent == IntentType.FILE_SEARCH and success:
+            # Format file search results from tool_results
+            tool_results = data.get("tool_results", [])
+            if tool_results and isinstance(tool_results, list) and len(tool_results) > 0:
+                api_result = tool_results[0]
+                raw_result = api_result.get("_raw", api_result) if isinstance(api_result, dict) else api_result
+
+                if isinstance(raw_result, dict) and raw_result.get("success"):
+                    count = raw_result.get("count", 0)
+                    files = raw_result.get("files", [])
+                    pattern = raw_result.get("pattern", "*")
+                    search_path = raw_result.get("search_path", "/")
+
+                    # Generate natural language response
+                    if count == 0:
+                        return f"我在 {search_path} 目录下搜索包含 '{pattern}' 的文件，但没有找到任何匹配项。"
+                    elif count == 1:
+                        item = files[0]
+                        if isinstance(item, dict):
+                            item_path = item.get("path", "")
+                            is_dir = item.get("is_dir", False)
+                            item_type = "目录" if is_dir else "文件"
+
+                            # Build details string
+                            details = []
+                            if item.get("size"):
+                                details.append(f"大小: {item['size']}")
+                            if item.get("owner"):
+                                details.append(f"所有者: {item['owner']}")
+                            if item.get("modified"):
+                                details.append(f"修改时间: {item['modified']}")
+
+                            detail_str = f" ({', '.join(details)})" if details else ""
+
+                            if is_dir:
+                                return (f"我在 {search_path} 下找到了一个名为 '{pattern}' 的目录：`{item_path}`{detail_str}\n\n"
+                                       f"这是一个目录，如果你想查看里面的文件，可以告诉我：'列出 {item_path} 下的文件'")
+                            else:
+                                return f"我在 {search_path} 下找到了一个文件：`{item_path}`{detail_str}"
+                        else:
+                            return f"我在 {search_path} 下找到了 1 个匹配项：{item}"
+                    else:
+                        # Multiple items
+                        if files and isinstance(files[0], dict):
+                            dirs = [f for f in files if f.get("is_dir", False)]
+                            regular_files = [f for f in files if not f.get("is_dir", False)]
+
+                            parts = []
+                            if dirs:
+                                parts.append(f"{len(dirs)} 个目录")
+                            if regular_files:
+                                parts.append(f"{len(regular_files)} 个文件")
+
+                            intro = f"我在 {search_path} 下找到了 {count} 个匹配项（{' + '.join(parts)}）："
+
+                            # List items (up to 10)
+                            items_list = []
+                            for f in files[:10]:
+                                item_path = f.get("path", "")
+                                is_dir = f.get("is_dir", False)
+                                icon = "📁" if is_dir else "📄"
+                                size = f.get("size", "")
+                                size_str = f" ({size})" if size else ""
+                                items_list.append(f"{icon} `{item_path}`{size_str}")
+
+                            if count > 10:
+                                items_list.append(f"... 还有 {count - 10} 项")
+
+                            return intro + "\n" + "\n".join(items_list)
+                        else:
+                            # Simple list format
+                            items_str = "\n".join([f"  - {f}" for f in files[:10]])
+                            if count > 10:
+                                items_str += f"\n  ... 还有 {count - 10} 项"
+                            return f"我在 {search_path} 下找到了 {count} 个匹配项：\n{items_str}"
+            # Fallback
             return template.format(
-                matches=_format_data_value(data, "matches", "0"),
-                match_type=_format_data_value(data, "match_type", "files"),
-                pattern=_format_data_value(data, "pattern", ""),
-                location=_format_data_value(data, "path", "the specified location"),
-                summary=_format_data_value(data, "summary", ""),
+                matches="0",
+                match_type="files",
+                pattern=_format_data_value(data.get("parameters", {}), "pattern", "*"),
+                location=_format_data_value(data.get("parameters", {}), "path", "/"),
+                summary="Search completed.",
             )
         elif intent == IntentType.PROCESS_MONITOR and success:
-            process_name = _format_data_value(data, "process_name", "processes")
-            return template.format(
-                process_info=f"Found information about {process_name}. "
-                f"{_format_data_value(data, 'summary', '')}"
-            )
+            # Format process information from tool_results
+            tool_results = data.get("tool_results", [])
+            if tool_results and isinstance(tool_results, list) and len(tool_results) > 0:
+                api_result = tool_results[0]
+                raw_result = api_result.get("_raw", api_result) if isinstance(api_result, dict) else api_result
+
+                if isinstance(raw_result, dict):
+                    processes = raw_result.get("processes", [])
+                    count = raw_result.get("count", 0)
+
+                    # Check if user was looking for a specific process
+                    params = data.get("parameters", {})
+                    specific_process = params.get("process_name", "")
+
+                    if count == 0:
+                        if specific_process:
+                            return f"没有找到名为 '{specific_process}' 的进程在运行。"
+                        return "系统上没有找到匹配的进程。"
+                    elif specific_process:
+                        # Filter for the specific process
+                        matching = [p for p in processes if specific_process.lower() in p.get('command', '').lower()]
+                        if matching:
+                            process_list = []
+                            for p in matching[:5]:
+                                cmd = p.get('command', '')[:50]
+                                cpu = p.get('cpu_percent', 0)
+                                mem = p.get('mem_percent', 0)
+                                pid = p.get('pid', 'N/A')
+                                process_list.append(f"📊 {cmd} (PID: {pid}) - CPU: {cpu}%, 内存: {mem}%")
+                            return f"找到了 {len(matching)} 个 '{specific_process}' 相关的进程：\n" + "\n".join(process_list)
+                        else:
+                            return f"没有找到名为 '{specific_process}' 的进程。"
+                    else:
+                        # Show top processes by CPU
+                        if count > 0:
+                            top_processes = sorted(processes, key=lambda p: p.get("cpu_percent", 0), reverse=True)[:8]
+                            process_list = []
+                            for p in top_processes:
+                                cmd = p.get('command', '')[:45]
+                                cpu = p.get('cpu_percent', 0)
+                                mem = p.get('mem_percent', 0)
+                                pid = p.get('pid', 'N/A')
+                                process_list.append(f"📊 {cmd} (PID: {pid}) - CPU: {cpu}%, 内存: {mem}%")
+
+                            return f"系统上有 {count} 个进程在运行，按 CPU 使用率排序：\n" + "\n".join(process_list)
+            return "进程信息获取完成。"
         elif intent == IntentType.PORT_MONITOR and success:
-            return template.format(
-                port_info=f"Port information: {_format_data_value(data, 'summary', 'No issues found')}"
-            )
+            # Format port information from tool_results
+            tool_results = data.get("tool_results", [])
+            if tool_results and isinstance(tool_results, list) and len(tool_results) > 0:
+                result = tool_results[0]
+                raw_result = result.get("_raw", result) if isinstance(result, dict) else result
+
+                if isinstance(raw_result, dict):
+                    ports = raw_result.get("ports", [])
+                    count = raw_result.get("count", 0)
+
+                    # Check if user was asking about a specific port
+                    params = data.get("parameters", {})
+                    specific_port = params.get("port", "")
+
+                    if count == 0:
+                        if specific_port:
+                            return f"端口 {specific_port} **没有被占用**，可以正常使用。"
+                        return "没有找到监听的端口。"
+                    elif specific_port:
+                        # Check if the specific port is in the results
+                        port_found = any(str(p.get('port', '')) == str(specific_port) for p in ports)
+                        if port_found:
+                            port_info = next((p for p in ports if str(p.get('port', '')) == str(specific_port)), None)
+                            if port_info:
+                                address = port_info.get('address', 'N/A')
+                                process = port_info.get('process', 'unknown')
+                                return f"是的，端口 {specific_port} **已被占用**。\n\n监听地址: `{address}`\n占用进程: **{process}**"
+                        else:
+                            return f"端口 {specific_port} **没有被占用**，可以正常使用。"
+                    else:
+                        # General port list
+                        if count > 0:
+                            port_list = []
+                            for p in ports[:10]:
+                                port_num = p.get('port', 'N/A')
+                                address = p.get('address', 'N/A')
+                                process = p.get('process', 'unknown')
+                                port_list.append(f"🔌 端口 {port_num}: `{address}` ({process})")
+
+                            if count > 10:
+                                port_list.append(f"... 还有 {count - 10} 个端口")
+
+                            return f"找到了 {count} 个监听端口：\n" + "\n".join(port_list)
+            return "端口信息获取完成。"
         elif intent == IntentType.USER_CREATE and success:
-            return template.format(
-                username=_format_data_value(data, "username", "user"),
-                additional_info=_format_data_value(data, "additional_info", ""),
-            )
+            # Extract username from parameters or tool result
+            username = "user"
+            tool_results = data.get("tool_results", [])
+            if tool_results and isinstance(tool_results, list) and len(tool_results) > 0:
+                api_result = tool_results[0]
+                raw_result = api_result.get("_raw", api_result) if isinstance(api_result, dict) else api_result
+                if isinstance(raw_result, dict):
+                    username = raw_result.get("username", username)
+            # Also check parameters as fallback
+            if not username or username == "user":
+                params = data.get("parameters", {})
+                username = params.get("username", "user")
+
+            # Generate natural response
+            additional_info = _format_data_value(data, "additional_info", "")
+            if additional_info:
+                return f"已成功创建用户 '{username}'。{additional_info}"
+            return f"已成功创建用户 '{username}'。"
         elif intent == IntentType.USER_DELETE and success:
-            return template.format(
-                username=_format_data_value(data, "username", "user"),
-                additional_info=_format_data_value(data, "additional_info", ""),
-            )
+            # Extract username from parameters or tool result
+            username = "user"
+            tool_results = data.get("tool_results", [])
+            if tool_results and isinstance(tool_results, list) and len(tool_results) > 0:
+                api_result = tool_results[0]
+                raw_result = api_result.get("_raw", api_result) if isinstance(api_result, dict) else api_result
+                if isinstance(raw_result, dict):
+                    username = raw_result.get("username", username)
+            # Also check parameters as fallback
+            if not username or username == "user":
+                params = data.get("parameters", {})
+                username = params.get("username", "user")
+
+            # Generate natural response
+            additional_info = _format_data_value(data, "additional_info", "")
+            if additional_info:
+                return f"已成功删除用户 '{username}'。{additional_info}"
+            return f"已成功删除用户 '{username}'。"
+        elif intent == IntentType.USER_LIST and success:
+            # Format user list from tool_results
+            tool_results = data.get("tool_results", [])
+            if tool_results and isinstance(tool_results, list) and len(tool_results) > 0:
+                api_result = tool_results[0]
+                raw_result = api_result.get("_raw", api_result) if isinstance(api_result, dict) else api_result
+
+                if isinstance(raw_result, dict) and raw_result.get("success"):
+                    users = raw_result.get("users", [])
+                    count = raw_result.get("count", 0)
+
+                    if count == 0:
+                        return "系统上没有找到匹配的用户。"
+                    elif count == 1:
+                        u = users[0]
+                        return (f"系统上有 1 个用户：\n"
+                               f"👤 **{u['username']}** (UID: {u['uid']})\n"
+                               f"   - 主目录: {u['home']}\n"
+                               f"   - Shell: {u['shell']}")
+                    else:
+                        # Multiple users
+                        user_lines = []
+                        for u in users[:15]:
+                            shell_short = u['shell'].split('/')[-1] if u['shell'] else 'nologin'
+                            user_lines.append(f"👤 {u['username']} (UID: {u['uid']}, Shell: {shell_short})")
+
+                        if count > 15:
+                            user_lines.append(f"... 还有 {count - 15} 个用户")
+
+                        return f"系统上有 {count} 个用户：\n" + "\n".join(user_lines)
+            # Fallback
+            return "无法获取用户信息。"
         elif intent == IntentType.ENVIRONMENT_DETECT and success:
-            return template.format(
-                system_info=_format_data_value(
-                    data, "summary", "System information collected."
-                )
-            )
+            # Format environment info from tool_results
+            tool_results = data.get("tool_results", [])
+            if tool_results and isinstance(tool_results, list) and len(tool_results) > 0:
+                result = tool_results[0]
+                if isinstance(result, dict) and result.get("success"):
+                    info = result.get("system_info", {})
+                    if info:
+                        # Build natural response
+                        os_name = info.get('os', 'Unknown')
+                        os_version = info.get('version', '')
+                        arch = info.get('arch', '')
+                        kernel = info.get('kernel', '')
+                        hostname = info.get('hostname', '')
+
+                        response_parts = [f"🖥️ **系统信息**\n"]
+                        response_parts.append(f"操作系统: {os_name} {os_version} ({arch})")
+                        if kernel:
+                            response_parts.append(f"内核版本: {kernel}")
+                        if hostname:
+                            response_parts.append(f"主机名: {hostname}")
+
+                        return "\n".join(response_parts)
+            return "已获取系统信息。"
         elif intent == IntentType.MULTI_STEP and success:
             return template.format(
                 completed=_format_data_value(data, "completed_steps", "0"),
@@ -262,8 +540,22 @@ def format_template_response(
         elif success:
             return template.format(summary=_format_data_value(data, "summary", "Done."))
         else:
-            # Error case
-            return template.format(error=error or "An unknown error occurred")
+            # Error case - provide natural Chinese error messages
+            if error:
+                # Map common errors to friendly messages
+                if "sudo requires a password" in error.lower():
+                    return "❌ 执行失败：需要 sudo 密码。请在服务器上配置免密 sudo，或者联系管理员。"
+                elif "Cannot connect to SSH" in error:
+                    return "❌ 无法连接到服务器，请检查网络连接和服务器状态。"
+                elif "Permission denied" in error or "permission denied" in error.lower():
+                    return "❌ 权限不足：无法执行该操作，可能需要管理员权限。"
+                elif "user already exists" in error.lower():
+                    return "❌ 创建失败：该用户名已存在。"
+                elif "user does not exist" in error.lower():
+                    return "❌ 操作失败：用户不存在。"
+                else:
+                    return f"❌ 操作失败：{error}"
+            return "❌ 操作失败，请稍后重试。"
 
     except (KeyError, ValueError) as e:
         logger.warning(f"Template formatting error: {e}")
