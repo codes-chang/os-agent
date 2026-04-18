@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(E:/anaconda3/python.exe -m pip install pydantic pydantic-settings pyyaml pytest-asyncio)",
+      "Bash(python -m pytest tests/ -v)",
+      "Bash(git commit -m ' *)",
+      "Bash(pytest tests/test_safety/test_classifier.py -v)",
+      "Bash(python -c \"from pathlib import Path; print\\(repr\\(str\\(Path\\('/etc'\\).resolve\\(\\)\\)\\)\\)\")"
+    ]
+  }
+}

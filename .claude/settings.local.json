@@ -1,0 +1,34 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(claude plugin *)",
+      "Read(//c/Users/chang/.claude/plugins/**)",
+      "Bash(git init *)",
+      "Bash(git config *)",
+      "Bash(git add *)",
+      "Bash(git commit -m ' *)",
+      "Bash(pytest tests/test_config.py::test_config_loads_default_settings -v)",
+      "Bash(pytest tests/test_config.py -v)",
+      "Bash(python -m pytest tests/test_config.py -v)",
+      "Bash(conda create *)",
+      "Bash(where conda *)",
+      "Bash(E:/anaconda3/Scripts/conda.exe create *)",
+      "Bash(E:/anaconda3/Scripts/conda.exe run *)",
+      "Bash(python -m pytest tests/test_graph/test_state.py -v)",
+      "Bash(pip install *)",
+      "Bash(conda info *)",
+      "Bash(\"e:/anaconda3/envs/ai_hackathon/python.exe\" -m pip install langchain-core langchain langgraph pydantic --quiet)",
+      "Bash(\"e:/anaconda3/envs/ai_hackathon/python.exe\" -m pytest tests/test_graph/test_state.py -v)",
+      "Bash(\"e:/anaconda3/envs/ai_hackathon/python.exe\" -m pytest tests/test_api/test_schemas.py -v)",
+      "Bash(\"e:/anaconda3/envs/ai_hackathon/python.exe\" -m pytest tests/test_graph/test_state.py tests/test_api/test_schemas.py -v)",
+      "Bash(python -c \"import langchain_core; print\\(langchain_core.__version__\\)\")",
+      "Bash(python -m pip install langchain-core pydantic)",
+      "Bash(git show *)",
+      "Bash(python -m pytest tests/test_services/test_ssh.py -v)",
+      "Bash(python -c \"import sys; print\\(sys.executable\\)\")",
+      "Bash(python -c \"import asyncssh; print\\('asyncssh version:', asyncssh.__version__\\)\")",
+      "Bash(python -m pip install --upgrade pip)",
+      "Bash(E:/anaconda3/python.exe -m pip install asyncssh cryptography)"
+    ]
+  }
+}
