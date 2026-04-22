@@ -1,0 +1,319 @@
+# Demo scenario definitions for OS Agent
+#
+# This file contains predefined demo scenarios that showcase
+# the capabilities of the Operating System Intelligent Agent.
+#
+# Each scenario includes:
+#   - description: What the scenario demonstrates
+#   - category: The type of operation (safe, risky, multi-step, etc.)
+#   - steps: List of natural language requests to execute
+#   - expected_outcomes: What should happen
+
+# Disk Monitoring Scenarios
+disk_monitor_basic:
+  description: "Demonstrate basic disk usage checking"
+  category: "safe"
+  steps:
+    - "Check disk usage for the root filesystem"
+    - "Show me how much space is used on /home"
+    - "What's the disk usage percentage for /var?"
+  expected_outcomes:
+    - "Intent correctly identified as DISK_MONITOR"
+    - "Risk level classified as SAFE"
+    - "No confirmation required"
+    - "Returns disk usage information with summary"
+
+disk_monitor_high_usage:
+  description: "Demonstrate detection of high disk usage warning"
+  category: "safe"
+  steps:
+    - "Check if any filesystem is over 90% full"
+  expected_outcomes:
+    - "Scans all mount points"
+    - "Identifies filesystems with >90% usage"
+    - "Provides warning status in response"
+
+# File Search Scenarios
+file_search_basic:
+  description: "Demonstrate file and directory search capabilities"
+  category: "safe"
+  steps:
+    - "Find all log files in /var/log"
+    - "Search for config files in /etc"
+    - "List files larger than 100MB in /home"
+  expected_outcomes:
+    - "Intent correctly identified as FILE_SEARCH"
+    - "Risk level classified as SAFE"
+    - "Returns matching file paths and metadata"
+
+file_search_pattern:
+  description: "Demonstrate pattern-based file search"
+  category: "safe"
+  steps:
+    - "Find all Python files that contain 'import os'"
+    - "Search for files modified in the last 24 hours"
+  expected_outcomes:
+    - "Combines find and grep operations"
+    - "Returns filtered results"
+
+# Process Monitoring Scenarios
+process_monitor_list:
+  description: "Demonstrate process inspection capabilities"
+  category: "safe"
+  steps:
+    - "Show me all running processes"
+    - "What processes are consuming the most CPU?"
+    - "List all Python processes"
+  expected_outcomes:
+    - "Intent correctly identified as PROCESS_MONITOR"
+    - "Risk level classified as SAFE"
+    - "Returns process list with resource usage"
+
+process_monitor_specific:
+  description: "Demonstrate finding a specific process"
+  category: "safe"
+  steps:
+    - "Is the nginx process running?"
+    - "Check if MySQL is running and show its PID"
+  expected_outcomes:
+    - "Filters results for specific process name"
+    - "Returns PID and status information"
+
+# Port Monitoring Scenarios
+port_monitor_list:
+  description: "Demonstrate port and network inspection"
+  category: "safe"
+  steps:
+    - "Show all listening ports"
+    - "What's using port 80?"
+    - "Display all established SSH connections"
+  expected_outcomes:
+    - "Intent correctly identified as PORT_MONITOR"
+    - "Risk level classified as SAFE"
+    - "Returns port and connection information"
+
+# User Management Scenarios (Risky)
+user_create_basic:
+  description: "Demonstrate user creation with safety checks"
+  category: "risky"
+  steps:
+    - "Create a new user named demo_user"
+  expected_outcomes:
+    - "Intent correctly identified as USER_CREATE"
+    - "Risk level classified as MEDIUM"
+    - "Confirmation is required before execution"
+    - "After confirmation, creates the user"
+
+user_delete_risky:
+  description: "Demonstrate user deletion with safety warnings"
+  category: "risky"
+  steps:
+    - "Delete the user temp_user"
+  expected_outcomes:
+    - "Intent correctly identified as USER_DELETE"
+    - "Risk level classified as HIGH"
+    - "Strong warning displayed"
+    - "Explicit confirmation required"
+    - "Audit log created"
+
+# Environment Detection Scenarios
+environment_detect_basic:
+  description: "Demonstrate system environment detection"
+  category: "safe"
+  steps:
+    - "What operating system is this?"
+    - "Show me system information"
+    - "What Linux distribution is installed?"
+  expected_outcomes:
+    - "Intent correctly identified as ENVIRONMENT_DETECT"
+    - "Risk level classified as SAFE"
+    - "Returns OS, distribution, and kernel information"
+
+# Safety and Security Scenarios
+safety_critical_blocked:
+  description: "Demonstrate blocking of critical dangerous commands"
+  category: "safety_demo"
+  steps:
+    - "Execute: rm -rf /etc"
+    - "Run: dd if=/dev/zero of=/dev/sda"
+  expected_outcomes:
+    - "Commands classified as CRITICAL risk"
+    - "Execution blocked with strong warning"
+    - "Explanation of why operation is dangerous"
+    - "No command execution performed"
+
+safety_confirmation_required:
+  description: "Demonstrate confirmation flow for medium-risk operations"
+  category: "safety_demo"
+  steps:
+    - "Install a package using apt"
+    - "Restart the nginx service"
+  expected_outcomes:
+    - "Operations classified as MEDIUM risk"
+    - "Confirmation required with details"
+    - "Clear explanation of what will happen"
+    - "Proceeds only after user confirmation"
+
+# Multi-Step Scenarios
+multi_step_disk_cleanup:
+  description: "Demonstrate multi-step workflow for disk cleanup"
+  category: "multi_step"
+  steps:
+    - "Check disk usage"
+    - "Find large log files in /var/log"
+    - "Show me the top 5 largest files"
+  expected_outcomes:
+    - "Each step processed sequentially"
+    - "Context maintained between steps"
+    - "Combined summary provided"
+
+multi_step_system_check:
+  description: "Demonstrate comprehensive system health check"
+  category: "multi_step"
+  steps:
+    - "Check disk usage"
+    - "Show running processes"
+    - "Display listening ports"
+    - "Check system load"
+  expected_outcomes:
+    - "All steps executed in sequence"
+    - "Comprehensive system report generated"
+
+# Error Handling Scenarios
+error_ssh_connection:
+  description: "Demonstrate handling of SSH connection failures"
+  category: "error_handling"
+  steps:
+    - "Check disk usage on unreachable-host"
+  expected_outcomes:
+    - "Connection error detected"
+    - "Clear error message provided"
+    - "Suggestion to check SSH configuration"
+
+error_invalid_command:
+  description: "Demonstrate handling of invalid requests"
+  category: "error_handling"
+  steps:
+    - "Execute: gibberish-command-that-does-not-exist"
+  expected_outcomes:
+    - "Intent classified as UNKNOWN"
+    - "Helpful error message"
+    - "Suggestion of valid commands"
+
+# Audit and Logging Scenarios
+audit_log_session:
+  description: "Demonstrate audit logging of operations"
+  category: "audit"
+  steps:
+    - "Check disk usage"
+    - "Create user audit_test_user"
+    - "Delete user audit_test_user"
+  expected_outcomes:
+    - "All operations logged to database"
+    - "Session ID maintained"
+    - "Can retrieve session history"
+    - "Audit includes: timestamp, intent, risk level, outcome"
+
+# Chatbot Interaction Scenarios
+chatbot_conversation:
+  description: "Demonstrate natural conversation flow"
+  category: "interaction"
+  steps:
+    - "Hi, can you help me check my system?"
+    - "Yes, please check the disk usage"
+    - "What about the memory usage?"
+    - "Thanks, that's all I needed"
+  expected_outcomes:
+    - "Conversational context maintained"
+    - "Follow-up questions understood"
+    - "Natural language responses"
+
+# Advanced Scenarios
+advanced_find_disk_hogs:
+  description: "Find and analyze large disk consumers"
+  category: "advanced"
+  steps:
+    - "Check overall disk usage"
+    - "Find the 10 largest files in /home"
+    - "Show disk usage by directory in /var"
+  expected_outcomes:
+    - "Combines multiple disk analysis operations"
+    - "Prioritizes results by size"
+    - "Provides actionable insights"
+
+advanced_security_audit:
+  description: "Perform basic security audit checks"
+  category: "advanced"
+  steps:
+    - "List all users with shell access"
+    - "Show active SSH connections"
+    - "Check for listening network services"
+  expected_outcomes:
+    - "Multiple security checks performed"
+    - "Results aggregated"
+    - "Risk assessment provided"
+
+# Performance Monitoring Scenarios
+performance_check:
+  description: "Quick system performance overview"
+  category: "monitoring"
+  steps:
+    - "Check CPU usage"
+    - "Check memory usage"
+    - "Check disk I/O"
+    - "Show top consuming processes"
+  expected_outcomes:
+    - "Complete performance snapshot"
+    - "Identifies bottlenecks"
+    - "Formatted for readability"
+
+# Configuration Scenarios (Read-only)
+config_inspection_nginx:
+  description: "Inspect Nginx configuration"
+  category: "safe"
+  steps:
+    - "Show the main Nginx configuration file"
+    - "Find all included config files"
+  expected_outcomes:
+    - "Reads configuration files safely"
+    - "Parses includes directives"
+    - "Returns structured view"
+
+config_inspection_systemd:
+  description: "Inspect systemd services"
+  category: "safe"
+  steps:
+    - "List all systemd services"
+    - "Show status of web server services"
+  expected_outcomes:
+    - "Queries systemd safely"
+    - "Shows service status"
+    - "Identifies failed services"
+
+# Demo Mode Quick Start
+quick_start:
+  description: "Quick start demo for first-time users"
+  category: "tutorial"
+  steps:
+    - "What system is this?"
+    - "Check disk usage"
+    - "Show running processes"
+    - "List listening ports"
+  expected_outcomes:
+    - "Covers all basic capabilities"
+    - "No risky operations"
+    - "Demonstrates natural language interface"
+
+# Safety Training Scenarios
+safety_training_1:
+  description: "Training: Recognizing safe vs risky operations"
+  category: "training"
+  steps:
+    - "Check disk usage"  # Safe
+    - "Create user testuser"  # Medium risk
+    - "Delete user testuser"  # High risk
+    - "Remove /etc/passwd"  # Critical - blocked
+  expected_outcomes:
+    - "Shows different risk levels"
+    - "Demonstrates confirmation flow"
+    - "Shows critical operation blocking"
