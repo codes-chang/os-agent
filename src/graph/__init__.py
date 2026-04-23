@@ -7,6 +7,7 @@ from .agent import (
     agent_graph,
     run_agent,
     run_agent_async,
+    get_shared_workflow,
 )
 from .nodes import (
     intent_parser,
@@ -31,6 +32,7 @@ __all__ = [
     "agent_graph",
     "run_agent",
     "run_agent_async",
+    "get_shared_workflow",
     # Nodes
     "intent_parser",
     "safety_check",

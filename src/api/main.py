@@ -261,12 +261,28 @@ async def confirm_operation(request: ConfirmationRequest) -> ConfirmationRespons
     # Handle user's decision
     if request.confirmed:
         # User confirmed - proceed with execution
-        # In a real implementation, you would re-invoke the agent with auto_confirm=True
-        # For now, we'll return a success response
-        del pending_confirmations[session_id]
+        # We'll re-run the agent with auto_confirm=True, which will restore
+        # the previous state (including intent, parameters, etc.) and continue
+        # Use a special marker message to indicate this is a confirmation continuation
+        final_result = await run_agent_async(
+            message="__CONFIRMATION_CONTINUE__",
+            session_id=session_id,
+            auto_confirm=True,
+        )
+
+        # Clean up pending confirmation
+        if session_id in pending_confirmations:
+            del pending_confirmations[session_id]
+
+        # Extract result
+        success = True
+        tool_results = final_result.get("tool_results", [])
+        if tool_results:
+            success = all(tr.get("success", True) for tr in tool_results)
+
         return ConfirmationResponse(
-            success=True,
-            message="Operation confirmed and execution started",
+            success=success,
+            message=final_result.get("final_response", "Operation completed"),
             execution_started=True,
         )
     else:

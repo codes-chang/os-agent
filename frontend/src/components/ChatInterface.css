@@ -142,12 +142,16 @@
   gap: 0.5rem;
   padding: 0.25rem 0 0 2.5rem;
   font-size: 0.75rem;
+  overflow-x: auto;
+  min-height: 1.5rem;
 }
 
 .metadata-item {
   padding: 0.125rem 0.5rem;
   border-radius: 0.25rem;
   background-color: rgba(255, 255, 255, 0.1);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .metadata-item.warning {

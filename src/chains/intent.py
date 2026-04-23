@@ -453,6 +453,14 @@ Guidelines:
 - For ambiguous requests, choose the most likely intent but set lower confidence
 - Use reasonable defaults when parameters aren't specified
 - Consider conversation context when available
+
+**IMPORTANT: Multi-Intent Detection**
+- If the user request contains multiple operations connected by "和"/"and"/"还有"/"以及" (e.g., "检查磁盘和内存"), classify as multi_step
+- Examples of multi-intent requests:
+  * "检查磁盘和内存" → multi_step with steps: ["检查磁盘", "检查内存"]
+  * "查看端口和进程" → multi_step with steps: ["查看端口", "查看进程"]
+  * "搜索日志和检查用户" → multi_step with steps: ["搜索日志", "检查用户"]
+- For multi_step, extract steps as an array of operation descriptions
 """
 
 
@@ -590,6 +598,25 @@ def parse_intent(
         result = _heuristic_parse_intent(user_input)
         result.parameters = _normalize_intent_parameters(user_input, result.intent, result.parameters)
         return result
+
+    # Fast path: For clear, unambiguous intents, skip LLM and use heuristic directly
+    # This prevents context pollution from affecting simple commands
+    lowered = user_input.lower().strip()
+    clear_intent_keywords = {
+        IntentType.USER_LIST: ["用户列表", "列出用户", "list users", "show users", "all users"],
+        IntentType.DISK_MONITOR: ["磁盘", "硬盘", "disk usage", "filesystem"],
+        IntentType.PROCESS_MONITOR: ["进程", "cpu占用", "内存占用", "进程列表"],
+        IntentType.ENVIRONMENT_DETECT: ["系统环境", "系统信息", "system info", "environment"],
+    }
+
+    for intent, keywords in clear_intent_keywords.items():
+        if any(keyword in lowered for keyword in keywords):
+            # For user_list, environment_detect, and other read-only operations, skip context
+            if intent in {IntentType.USER_LIST, IntentType.ENVIRONMENT_DETECT}:
+                result = _heuristic_parse_intent(user_input)
+                result.parameters = _normalize_intent_parameters(user_input, result.intent, result.parameters)
+                logger.info(f"Fast path matched intent {intent} for input: {user_input}")
+                return result
 
     try:
         # Create or use provided LLM

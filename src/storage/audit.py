@@ -37,6 +37,17 @@ class AuditEntry(BaseModel):
         final_response: Agent's natural language response
         error: Any error that occurred
         metadata: Additional metadata as JSON
+
+        # Advanced Security Fields (2.2 requirements)
+        data_theft_assessment: Data theft detection results
+        injection_assessment: Code injection detection results
+        pre_execution_audit: Pre-execution validation results
+        actual_resource_usage: Actual resource consumption
+        rollback_executed: Whether rollback was performed
+        anomaly_detected: Whether an anomaly was detected
+        anomaly_details: Details of detected anomaly
+        intent_aligned: Whether intent aligned with authorization
+        authorization_scope: Authorization scope used for validation
     """
 
     id: str = Field(default_factory=lambda: str(uuid4()))
@@ -53,6 +64,17 @@ class AuditEntry(BaseModel):
     final_response: Optional[str] = Field(None)
     error: Optional[str] = Field(None)
     metadata: Dict[str, Any] = Field(default_factory=dict)
+
+    # Advanced Security Fields (2.2 requirements)
+    data_theft_assessment: Optional[Dict[str, Any]] = Field(None, description="Data theft detection results")
+    injection_assessment: Optional[Dict[str, Any]] = Field(None, description="Code injection detection results")
+    pre_execution_audit: Optional[Dict[str, Any]] = Field(None, description="Pre-execution validation results")
+    actual_resource_usage: Optional[Dict[str, Any]] = Field(None, description="Actual resource consumption")
+    rollback_executed: bool = Field(False, description="Whether rollback was performed")
+    anomaly_detected: bool = Field(False, description="Whether an anomaly was detected")
+    anomaly_details: Optional[str] = Field(None, description="Details of detected anomaly")
+    intent_aligned: bool = Field(True, description="Whether intent aligned with authorization")
+    authorization_scope: Optional[str] = Field(None, description="Authorization scope used for validation")
 
 
 class AuditLogger:
@@ -82,11 +104,13 @@ class AuditLogger:
         """Initialize the database schema.
 
         Creates the audit_logs table if it doesn't exist.
+        Adds new columns for advanced security tracking if they don't exist.
         """
         if self._initialized:
             return
 
         async with aiosqlite.connect(self.db_path) as db:
+            # Create main table
             await db.execute("""
                 CREATE TABLE IF NOT EXISTS audit_logs (
                     id TEXT PRIMARY KEY,
@@ -107,6 +131,33 @@ class AuditLogger:
                 )
             """)
 
+            # Add new columns for advanced security tracking (2.2 requirements)
+            # Use ALTER TABLE to add columns if they don't exist
+            new_columns = [
+                ("data_theft_assessment", "TEXT"),
+                ("injection_assessment", "TEXT"),
+                ("pre_execution_audit", "TEXT"),
+                ("actual_resource_usage", "TEXT"),
+                ("rollback_executed", "INTEGER DEFAULT 0"),
+                ("anomaly_detected", "INTEGER DEFAULT 0"),
+                ("anomaly_details", "TEXT"),
+                ("intent_aligned", "INTEGER DEFAULT 1"),
+                ("authorization_scope", "TEXT"),
+            ]
+
+            # Get existing columns
+            cursor = await db.execute("PRAGMA table_info(audit_logs)")
+            existing_columns = {row[1] for row in await cursor.fetchall()}
+
+            # Add missing columns
+            for column_name, column_type in new_columns:
+                if column_name not in existing_columns:
+                    try:
+                        await db.execute(f"ALTER TABLE audit_logs ADD COLUMN {column_name} {column_type}")
+                        logger.debug(f"Added new column: {column_name}")
+                    except Exception as e:
+                        logger.warning(f"Failed to add column {column_name}: {e}")
+
             # Create indexes for common queries
             await db.execute("""
                 CREATE INDEX IF NOT EXISTS idx_session_id
@@ -126,6 +177,17 @@ class AuditLogger:
             await db.execute("""
                 CREATE INDEX IF NOT EXISTS idx_risk_level
                 ON audit_logs(risk_level)
+            """)
+
+            # New indexes for security queries
+            await db.execute("""
+                CREATE INDEX IF NOT EXISTS idx_anomaly_detected
+                ON audit_logs(anomaly_detected)
+            """)
+
+            await db.execute("""
+                CREATE INDEX IF NOT EXISTS idx_intent_aligned
+                ON audit_logs(intent_aligned)
             """)
 
             await db.commit()
@@ -151,8 +213,11 @@ class AuditLogger:
                     id, session_id, timestamp, user_message, intent,
                     risk_level, risk_reasoning, execution_plan, tool_executions,
                     confirmation_required, user_confirmed, final_response,
-                    error, metadata
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    error, metadata,
+                    data_theft_assessment, injection_assessment, pre_execution_audit,
+                    actual_resource_usage, rollback_executed, anomaly_detected,
+                    anomaly_details, intent_aligned, authorization_scope
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (
                 entry.id,
                 entry.session_id,
@@ -168,6 +233,16 @@ class AuditLogger:
                 entry.final_response,
                 entry.error,
                 json.dumps(entry.metadata),
+                # New fields for 2.2 requirements
+                json.dumps(entry.data_theft_assessment) if entry.data_theft_assessment else None,
+                json.dumps(entry.injection_assessment) if entry.injection_assessment else None,
+                json.dumps(entry.pre_execution_audit) if entry.pre_execution_audit else None,
+                json.dumps(entry.actual_resource_usage) if entry.actual_resource_usage else None,
+                1 if entry.rollback_executed else 0,
+                1 if entry.anomaly_detected else 0,
+                entry.anomaly_details,
+                1 if entry.intent_aligned else 0,
+                entry.authorization_scope,
             ))
 
             await db.commit()
@@ -399,7 +474,212 @@ class AuditLogger:
             final_response=row["final_response"],
             error=row["error"],
             metadata=json.loads(row["metadata"] or "{}"),
+            # New fields for 2.2 requirements
+            data_theft_assessment=json.loads(row["data_theft_assessment"]) if row.get("data_theft_assessment") else None,
+            injection_assessment=json.loads(row["injection_assessment"]) if row.get("injection_assessment") else None,
+            pre_execution_audit=json.loads(row["pre_execution_audit"]) if row.get("pre_execution_audit") else None,
+            actual_resource_usage=json.loads(row["actual_resource_usage"]) if row.get("actual_resource_usage") else None,
+            rollback_executed=bool(row.get("rollback_executed", 0)),
+            anomaly_detected=bool(row.get("anomaly_detected", 0)),
+            anomaly_details=row.get("anomaly_details"),
+            intent_aligned=bool(row.get("intent_aligned", 1)),
+            authorization_scope=row.get("authorization_scope"),
         )
+
+    async def get_anomalies(self, limit: int = 100) -> List[AuditEntry]:
+        """Retrieve entries with detected anomalies.
+
+        Args:
+            limit: Maximum number of entries to return
+
+        Returns:
+            List of entries with anomalies detected
+        """
+        if not self._initialized:
+            await self.initialize()
+
+        async with aiosqlite.connect(self.db_path) as db:
+            db.row_factory = aiosqlite.Row
+            cursor = await db.execute("""
+                SELECT * FROM audit_logs
+                WHERE anomaly_detected = 1
+                ORDER BY timestamp DESC
+                LIMIT ?
+            """, (limit,))
+
+            rows = await cursor.fetchall()
+            return [self._row_to_entry(row) for row in rows]
+
+    async def get_by_data_theft_risk(
+        self,
+        min_threat_level: str = "MEDIUM",
+        limit: int = 100
+    ) -> List[AuditEntry]:
+        """Retrieve entries with data theft assessments above threshold.
+
+        Args:
+            min_threat_level: Minimum threat level (SAFE, LOW, MEDIUM, HIGH, CRITICAL)
+            limit: Maximum number of entries to return
+
+        Returns:
+            List of entries with data theft risk
+        """
+        if not self._initialized:
+            await self.initialize()
+
+        async with aiosqlite.connect(self.db_path) as db:
+            db.row_factory = aiosqlite.Row
+            cursor = await db.execute("""
+                SELECT * FROM audit_logs
+                WHERE data_theft_assessment IS NOT NULL
+                ORDER BY timestamp DESC
+                LIMIT ?
+            """, (limit,))
+
+            rows = await cursor.fetchall()
+            entries = [self._row_to_entry(row) for row in rows]
+
+            # Filter by threat level
+            threat_order = ["SAFE", "LOW", "MEDIUM", "HIGH", "CRITICAL"]
+            min_index = threat_order.index(min_threat_level)
+
+            return [
+                e for e in entries
+                if e.data_theft_assessment
+                and threat_order.index(e.data_theft_assessment.get("threat_level", "SAFE")) >= min_index
+            ]
+
+    async def get_by_injection_risk(
+        self,
+        min_threat_level: str = "MEDIUM",
+        limit: int = 100
+    ) -> List[AuditEntry]:
+        """Retrieve entries with injection assessments above threshold.
+
+        Args:
+            min_threat_level: Minimum threat level
+            limit: Maximum number of entries to return
+
+        Returns:
+            List of entries with injection risk
+        """
+        if not self._initialized:
+            await self.initialize()
+
+        async with aiosqlite.connect(self.db_path) as db:
+            db.row_factory = aiosqlite.Row
+            cursor = await db.execute("""
+                SELECT * FROM audit_logs
+                WHERE injection_assessment IS NOT NULL
+                ORDER BY timestamp DESC
+                LIMIT ?
+            """, (limit,))
+
+            rows = await cursor.fetchall()
+            entries = [self._row_to_entry(row) for row in rows]
+
+            # Filter by threat level
+            threat_order = ["SAFE", "LOW", "MEDIUM", "HIGH", "CRITICAL"]
+            min_index = threat_order.index(min_threat_level)
+
+            return [
+                e for e in entries
+                if e.injection_assessment
+                and threat_order.index(e.injection_assessment.get("threat_level", "SAFE")) >= min_index
+            ]
+
+    async def get_misaligned_intents(self, limit: int = 100) -> List[AuditEntry]:
+        """Retrieve entries where intent was not aligned with authorization.
+
+        Args:
+            limit: Maximum number of entries to return
+
+        Returns:
+            List of entries with misaligned intents
+        """
+        if not self._initialized:
+            await self.initialize()
+
+        async with aiosqlite.connect(self.db_path) as db:
+            db.row_factory = aiosqlite.Row
+            cursor = await db.execute("""
+                SELECT * FROM audit_logs
+                WHERE intent_aligned = 0
+                ORDER BY timestamp DESC
+                LIMIT ?
+            """, (limit,))
+
+            rows = await cursor.fetchall()
+            return [self._row_to_entry(row) for row in rows]
+
+    async def log_anomaly(self, entry_id: str, anomaly: Dict[str, Any]) -> None:
+        """Log an anomaly for an existing entry.
+
+        Args:
+            entry_id: The ID of the entry to update
+            anomaly: Anomaly details to log
+        """
+        if not self._initialized:
+            await self.initialize()
+
+        async with aiosqlite.connect(self.db_path) as db:
+            await db.execute("""
+                UPDATE audit_logs
+                SET anomaly_detected = 1,
+                    anomaly_details = ?
+                WHERE id = ?
+            """, (json.dumps(anomaly), entry_id))
+
+            await db.commit()
+
+        logger.info(f"Logged anomaly for entry {entry_id}")
+
+    async def get_security_stats(self) -> Dict[str, Any]:
+        """Get security-related statistics.
+
+        Returns:
+            Dictionary with security statistics
+        """
+        if not self._initialized:
+            await self.initialize()
+
+        async with aiosqlite.connect(self.db_path) as db:
+            # Data theft stats
+            cursor = await db.execute("""
+                SELECT COUNT(*) FROM audit_logs
+                WHERE data_theft_assessment IS NOT NULL
+                AND json_extract(data_theft_assessment, '$.is_theft_attempt') = 1
+            """)
+            theft_attempts = (await cursor.fetchone())[0]
+
+            # Injection stats
+            cursor = await db.execute("""
+                SELECT COUNT(*) FROM audit_logs
+                WHERE injection_assessment IS NOT NULL
+                AND json_extract(injection_assessment, '$.is_injection_attempt') = 1
+            """)
+            injection_attempts = (await cursor.fetchone())[0]
+
+            # Anomaly stats
+            cursor = await db.execute("""
+                SELECT COUNT(*) FROM audit_logs
+                WHERE anomaly_detected = 1
+            """)
+            anomalies = (await cursor.fetchone())[0]
+
+            # Intent alignment stats
+            cursor = await db.execute("""
+                SELECT COUNT(*) FROM audit_logs
+                WHERE intent_aligned = 0
+            """)
+            misaligned = (await cursor.fetchone())[0]
+
+            return {
+                "data_theft_attempts": theft_attempts,
+                "injection_attempts": injection_attempts,
+                "anomalies_detected": anomalies,
+                "misaligned_intents": misaligned,
+            }
 
     async def close(self) -> None:
         """Close the audit logger.

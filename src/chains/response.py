@@ -92,6 +92,169 @@ _RESPONSE_TEMPLATES = {
 }
 
 
+# Prompt for LLM-based process summary
+_PROCESS_SUMMARY_PROMPT = """你是一个 Linux 系统运维助手。请分析以下进程列表，生成简洁的中文总结。
+
+进程信息：
+{process_info}
+
+用户查询：{user_query}
+
+【重要】必须严格按照以下格式输出，每部分用 === 分隔：
+
+=== 总体情况 ===
+系统共有 X 个进程在运行
+
+=== 高 CPU 占用进程 ===
+（仅列出 CPU 使用率 > 5% 的进程，如果没有则写"无"）
+- 进程名 (PID: xxx) - CPU: xx%, 内存: xx%
+
+=== 高内存占用进程 ===
+（仅列出内存使用率 > 10% 的进程，如果没有则写"无"）
+- 进程名 (PID: xxx) - CPU: xx%, 内存: xx%
+
+=== 值得关注的进程 ===
+（仅列出异常进程：僵尸进程[Z]、停止进程[T]、异常用户的进程、或者系统关键进程。不要重复列出已经在上面两部分出现的进程！如果没有则写"无"）
+- 进程名 (PID: xxx) - 原因
+
+=== 建议 ===
+（基于以上分析的优化建议）
+
+【严格要求】：
+1. 高 CPU 和高内存是两个独立的部分，必须分别列出
+2. "值得关注的进程" 部分：绝对不要重复列出已经在"高 CPU"或"高内存"部分出现的进程！只列出真正的异常进程（僵尸、停止、异常用户等）
+3. 阈值：CPU > 5%, 内存 > 10%
+4. 使用简洁的中文
+"""
+
+
+_DISK_SUMMARY_PROMPT = """你是一个 Linux 系统运维助手。请分析以下磁盘使用情况，生成简洁的中文总结。
+
+磁盘信息：
+{disk_info}
+
+用户查询：{user_query}
+
+请按以下格式输出：
+
+=== 总体情况 ===
+系统有 X 个挂载点，整体存储状况：健康/需要关注/紧急
+
+=== 紧急警告 ===
+（使用率 > 90% 的挂载点，如果没有则写"无"）
+- 挂载点: 使用率 XX% (已用 YY GB / 总计 ZZ GB)
+
+=== 需要关注 ===
+（使用率 > 80% 的挂载点，如果没有则写"无"）
+- 挂载点: 使用率 XX% (已用 YY GB / 总计 ZZ GB)
+
+=== 正常挂载点 ===
+（其他挂载点简要列表）
+
+=== 清理建议 ===
+（哪些目录可以清理，如何优化存储）
+
+注意：
+1. 使用简洁的中文
+2. 重点关注使用率高的分区
+3. 给出具体的清理建议
+"""
+
+
+_FILE_SEARCH_SUMMARY_PROMPT = """你是一个 Linux 系统运维助手。请分析以下文件搜索结果，生成简洁的中文总结。
+
+文件信息：
+{file_info}
+
+用户查询：{user_query}
+
+请按以下格式输出：
+
+=== 总体情况 ===
+在 {search_path} 下找到 {count} 个匹配项（文件/目录）
+
+=== 分类统计 ===
+- 目录：X 个
+- 文件：Y 个
+- 大文件（>100MB）：Z 个（如果有）
+
+=== 推荐关注 ===
+（值得关注的文件：大文件、最近修改、特定类型等）
+
+=== 操作建议 ===
+（对搜索结果的操作建议）
+
+注意：
+1. 使用简洁的中文
+2. 不要罗列所有文件
+3. 重点关注大文件和重要文件
+"""
+
+
+_PORT_SUMMARY_PROMPT = """你是一个 Linux 系统运维助手。请分析以下端口监听情况，生成简洁的中文总结。
+
+端口信息：
+{port_info}
+
+用户查询：{user_query}
+
+请按以下格式输出：
+
+=== 总体情况 ===
+系统有 X 个端口在监听
+
+=== 关键服务状态 ===
+（检查 SSH(22), HTTP(80), HTTPS(443), 数据库端口等）
+- 服务名: 端口 xxx - 状态
+
+=== 安全检查 ===
+（是否有危险端口开放，如非标准端口的高危服务）
+
+=== 所有监听端口 ===
+（简要列表）
+
+=== 安全建议 ===
+（端口安全相关建议）
+
+注意：
+1. 使用简洁的中文
+2. 重点关注关键服务和安全问题
+3. 给出具体的安全建议
+"""
+
+
+_ENVIRONMENT_SUMMARY_PROMPT = """你是一个 Linux 系统运维助手。请分析以下系统环境信息，生成简洁的中文总结。
+
+环境信息：
+{env_info}
+
+用户查询：{user_query}
+
+请按以下格式输出：
+
+=== 系统概况 ===
+- 操作系统：{os_info}
+- 内核版本：{kernel}
+- 系统架构：{arch}
+- 主机名：{hostname}
+- 运行时间：{uptime}
+
+=== 资源状况 ===
+（分析 CPU 和内存使用情况）
+
+=== 系统健康度 ===
+（评估系统整体健康状况：优秀/良好/一般/需关注）
+
+=== 优化建议 ===
+（系统优化、更新建议等）
+
+注意：
+1. 使用简洁的中文
+2. 重点关注系统资源和性能
+3. 给出具体的优化建议
+"""
+
+
 # System prompt for LLM-based response formatting
 _RESPONSE_SYSTEM_PROMPT = """You are a helpful Linux system operations assistant.
 
@@ -182,6 +345,372 @@ def _create_llm(
     return ChatOpenAI(**kwargs)
 
 
+def _summarize_processes(
+    processes: List[Dict[str, Any]],
+    user_query: str = "查看进程",
+    filter_by: str = "",
+    llm: Optional[ChatOpenAI] = None,
+) -> str:
+    """Use LLM to summarize process information.
+
+    Args:
+        processes: List of process dictionaries with command, pid, cpu_percent, mem_percent
+        user_query: The original user query
+        filter_by: How processes were filtered (cpu, memory, or empty)
+        llm: Optional LLM instance (creates default if not provided)
+
+    Returns:
+        Summarized process information in Chinese
+    """
+    if not LLM_LIBS_AVAILABLE or not processes:
+        return None
+
+    try:
+        if llm is None:
+            llm = _create_llm(temperature=0.3)
+
+        # Format process information for the prompt
+        process_info_lines = []
+        for p in processes[:20]:  # Limit to 20 processes to avoid token overflow
+            cmd = p.get("command", "")[:60]
+            cpu = p.get("cpu_percent", 0)
+            mem = p.get("mem_percent", 0)
+            pid = p.get("pid", "N/A")
+            user = p.get("user", "N/A")
+            process_info_lines.append(
+                f"- {cmd} (PID: {pid}, 用户: {user}, CPU: {cpu}%, 内存: {mem}%)"
+            )
+
+        process_info = "\n".join(process_info_lines)
+
+        # Add filter context
+        filter_context = ""
+        if filter_by == "cpu":
+            filter_context = "（按 CPU 使用率排序）"
+        elif filter_by == "memory":
+            filter_context = "（按内存使用率排序）"
+
+        prompt = ChatPromptTemplate.from_messages(
+            [
+                ("system", "你是一个 Linux 系统运维助手。请用简洁的中文总结进程信息。"),
+                (
+                    "user",
+                    _PROCESS_SUMMARY_PROMPT,
+                ),
+            ]
+        )
+
+        chain = prompt | llm | StrOutputParser()
+        summary = chain.invoke({
+            "process_info": process_info + f"\n\n排序方式: {filter_context or '默认'}",
+            "user_query": user_query,
+        })
+
+        return summary.strip()
+
+    except Exception as e:
+        logger.warning(f"进程信息总结失败: {e}")
+        return None
+
+
+def _summarize_disk_usage(
+    disk_data: List[Dict[str, Any]],
+    user_query: str = "检查磁盘使用情况",
+    llm: Optional[ChatOpenAI] = None,
+) -> str:
+    """Use LLM to summarize disk usage information.
+
+    Args:
+        disk_data: List of disk usage dictionaries with filesystem, total_gb, used_gb, avail_gb, percent_used, mount_point
+        user_query: The original user query
+        llm: Optional LLM instance (creates default if not provided)
+
+    Returns:
+        Summarized disk usage information in Chinese
+    """
+    if not LLM_LIBS_AVAILABLE or not disk_data:
+        return None
+
+    try:
+        if llm is None:
+            llm = _create_llm(temperature=0.3)
+
+        # Format disk information for the prompt
+        disk_info_lines = []
+        for d in disk_data:
+            mount = d.get("mount_point", "unknown")
+            percent = d.get("percent_used", 0)
+            total = d.get("total_gb", 0)
+            used = d.get("used_gb", 0)
+            avail = d.get("avail_gb", 0)
+            fs = d.get("filesystem", "unknown")
+            disk_info_lines.append(
+                f"- {mount}: {percent}% (已用 {used:.1f}GB / 总计 {total:.1f}GB, 可用 {avail:.1f}GB) [{fs}]"
+            )
+
+        disk_info = "\n".join(disk_info_lines)
+
+        prompt = ChatPromptTemplate.from_messages(
+            [
+                ("system", "你是一个 Linux 系统运维助手。请用简洁的中文总结磁盘使用情况。"),
+                ("user", _DISK_SUMMARY_PROMPT),
+            ]
+        )
+
+        chain = prompt | llm | StrOutputParser()
+        summary = chain.invoke({
+            "disk_info": disk_info,
+            "user_query": user_query,
+        })
+
+        return summary.strip()
+
+    except Exception as e:
+        logger.warning(f"磁盘使用情况总结失败: {e}")
+        return None
+
+
+def _summarize_file_search(
+    files: List[Dict[str, Any]],
+    search_path: str,
+    count: int,
+    user_query: str = "搜索文件",
+    llm: Optional[ChatOpenAI] = None,
+) -> str:
+    """Use LLM to summarize file search results.
+
+    Args:
+        files: List of file dictionaries with path, permissions, owner, size, modified, is_dir
+        search_path: The path where files were searched
+        count: Total number of files found
+        user_query: The original user query
+        llm: Optional LLM instance (creates default if not provided)
+
+    Returns:
+        Summarized file search results in Chinese
+    """
+    if not LLM_LIBS_AVAILABLE or not files:
+        return None
+
+    try:
+        if llm is None:
+            llm = _create_llm(temperature=0.3)
+
+        # Format file information for the prompt
+        file_info_lines = []
+        dir_count = sum(1 for f in files if f.get("is_dir", False))
+        file_count = count - dir_count
+
+        # Count large files (>100MB)
+        large_files = []
+        for f in files[:50]:  # Limit to 50 files
+            path = f.get("path", "")
+            size = f.get("size", "")
+            is_dir = f.get("is_dir", False)
+            if not is_dir and size:
+                # Parse size (format like "1234B", "10MB", "1GB")
+                size_upper = size.upper()
+                if "MB" in size_upper or "GB" in size_upper:
+                    try:
+                        size_val = float(size_upper.replace("MB", "").replace("GB", "").replace("B", "").strip())
+                        if "GB" in size_upper or size_val > 100:
+                            large_files.append(f"  - {path} ({size})")
+                    except:
+                        pass
+
+        file_info_lines.append(f"目录: {dir_count} 个")
+        file_info_lines.append(f"文件: {file_count} 个")
+        if large_files:
+            file_info_lines.append(f"大文件（>100MB）: {len(large_files)} 个")
+            file_info_lines.extend(large_files[:10])  # Show up to 10 large files
+
+        # Show sample of files
+        file_info_lines.append("\n文件示例（前10个）:")
+        for f in files[:10]:
+            path = f.get("path", "")
+            size = f.get("size", "")
+            is_dir = f.get("is_dir", False)
+            icon = "📁" if is_dir else "📄"
+            file_info_lines.append(f"{icon} {path} ({size})")
+
+        file_info = "\n".join(file_info_lines)
+
+        prompt = ChatPromptTemplate.from_messages(
+            [
+                ("system", "你是一个 Linux 系统运维助手。请用简洁的中文总结文件搜索结果。"),
+                ("user", _FILE_SEARCH_SUMMARY_PROMPT),
+            ]
+        )
+
+        chain = prompt | llm | StrOutputParser()
+        summary = chain.invoke({
+            "file_info": file_info,
+            "search_path": search_path,
+            "count": count,
+            "user_query": user_query,
+        })
+
+        return summary.strip()
+
+    except Exception as e:
+        logger.warning(f"文件搜索结果总结失败: {e}")
+        return None
+
+
+def _summarize_ports(
+    ports: List[Dict[str, Any]],
+    user_query: str = "查看端口",
+    llm: Optional[ChatOpenAI] = None,
+) -> str:
+    """Use LLM to summarize port monitoring information.
+
+    Args:
+        ports: List of port dictionaries with address, port, state, process
+        user_query: The original user query
+        llm: Optional LLM instance (creates default if not provided)
+
+    Returns:
+        Summarized port information in Chinese
+    """
+    if not LLM_LIBS_AVAILABLE or not ports:
+        return None
+
+    try:
+        if llm is None:
+            llm = _create_llm(temperature=0.3)
+
+        # Format port information for the prompt
+        port_info_lines = []
+        critical_ports = {
+            22: "SSH",
+            80: "HTTP",
+            443: "HTTPS",
+            3306: "MySQL",
+            5432: "PostgreSQL",
+            6379: "Redis",
+            27017: "MongoDB",
+        }
+
+        found_critical = {}
+        for p in ports:
+            port = p.get("port", 0)
+            state = p.get("state", "")
+            process = p.get("process", "unknown")
+            address = p.get("address", "")
+
+            if port in critical_ports:
+                found_critical[port] = f"{critical_ports[port]}: {address} - {process} ({state})"
+
+            port_info_lines.append(f"- 端口 {port}: {address} - {process} ({state})")
+
+        # Build summary info
+        info_parts = [f"共有 {len(ports)} 个端口在监听\n"]
+
+        if found_critical:
+            info_parts.append("【关键服务】")
+            for port, info in found_critical.items():
+                info_parts.append(f"  - {info}")
+
+        info_parts.append("\n【所有端口】")
+        info_parts.extend(port_info_lines[:20])
+
+        port_info = "\n".join(info_parts)
+
+        prompt = ChatPromptTemplate.from_messages(
+            [
+                ("system", "你是一个 Linux 系统运维助手。请用简洁的中文总结端口监听情况。"),
+                ("user", _PORT_SUMMARY_PROMPT),
+            ]
+        )
+
+        chain = prompt | llm | StrOutputParser()
+        summary = chain.invoke({
+            "port_info": port_info,
+            "user_query": user_query,
+        })
+
+        return summary.strip()
+
+    except Exception as e:
+        logger.warning(f"端口信息总结失败: {e}")
+        return None
+
+
+def _summarize_environment(
+    env_data: Dict[str, Any],
+    user_query: str = "检查系统环境",
+    llm: Optional[ChatOpenAI] = None,
+) -> str:
+    """Use LLM to summarize environment detection information.
+
+    Args:
+        env_data: Environment data dictionary with environment, resources fields
+        user_query: The original user query
+        llm: Optional LLM instance (creates default if not provided)
+
+    Returns:
+        Summarized environment information in Chinese
+    """
+    if not LLM_LIBS_AVAILABLE or not env_data:
+        return None
+
+    try:
+        if llm is None:
+            llm = _create_llm(temperature=0.3)
+
+        # Extract environment info
+        env = env_data.get("environment", {})
+        resources = env_data.get("resources", {})
+
+        os_info = env.get("os", {})
+        os_name = os_info.get("name", "unknown")
+        os_version = os_info.get("version", "")
+
+        kernel = env.get("kernel", "unknown")
+        arch = env.get("architecture", "unknown")
+        hostname = env.get("hostname", "unknown")
+        uptime = env.get("uptime", "unknown")
+
+        cpu_info = resources.get("cpu", "N/A")
+        memory_info = resources.get("memory", "N/A")
+
+        env_info = f"""操作系统: {os_name} {os_version}
+内核版本: {kernel}
+系统架构: {arch}
+主机名: {hostname}
+运行时间: {uptime}
+
+CPU 信息:
+{cpu_info}
+
+内存信息:
+{memory_info}"""
+
+        prompt = ChatPromptTemplate.from_messages(
+            [
+                ("system", "你是一个 Linux 系统运维助手。请用简洁的中文总结系统环境信息。"),
+                ("user", _ENVIRONMENT_SUMMARY_PROMPT),
+            ]
+        )
+
+        chain = prompt | llm | StrOutputParser()
+        summary = chain.invoke({
+            "env_info": env_info,
+            "os_info": f"{os_name} {os_version}",
+            "kernel": kernel,
+            "arch": arch,
+            "hostname": hostname,
+            "uptime": uptime,
+            "user_query": user_query,
+        })
+
+        return summary.strip()
+
+    except Exception as e:
+        logger.warning(f"环境信息总结失败: {e}")
+        return None
+
+
 def _format_data_value(data: Dict[str, Any], key: str, default: str = "") -> str:
     """Helper to safely format data values.
 
@@ -204,17 +733,22 @@ def format_template_response(
     success: bool,
     data: Dict[str, Any],
     error: Optional[str] = None,
+    user_input: str = "",
+    llm: Optional[ChatOpenAI] = None,
 ) -> str:
     """Format a response using templates (no LLM required).
 
     This function provides fast, deterministic responses for common scenarios
-    without requiring an LLM call.
+    without requiring an LLM call. For process monitoring, it can optionally
+    use LLM to summarize process information.
 
     Args:
         intent: The type of operation that was performed
         success: Whether the operation succeeded
         data: Operation result data
         error: Error message if operation failed
+        user_input: The original user request (for process summary context)
+        llm: Optional LLM instance for process summary
 
     Returns:
         Formatted natural language response
@@ -244,6 +778,17 @@ def format_template_response(
                 if isinstance(raw_result, dict) and raw_result.get("success"):
                     disk_usage = raw_result.get("disk_usage", [])
                     if disk_usage:
+                        # Use LLM to summarize disk usage
+                        summary = _summarize_disk_usage(
+                            disk_data=disk_usage,
+                            user_query=user_input or "检查磁盘使用情况",
+                            llm=llm,
+                        )
+
+                        if summary:
+                            return summary
+
+                        # Fallback to template-based response
                         # Get the most relevant filesystem (usually root or the one with most usage)
                         fs = disk_usage[0]
                         mount_point = fs.get("mount_point", "/")
@@ -283,6 +828,18 @@ def format_template_response(
                     # Generate natural language response
                     if count == 0:
                         return f"我在 {search_path} 目录下搜索包含 '{pattern}' 的文件，但没有找到任何匹配项。"
+
+                    # Use LLM to summarize file search results
+                    summary = _summarize_file_search(
+                        files=files,
+                        search_path=search_path,
+                        count=count,
+                        user_query=user_input or f"搜索文件 {pattern}",
+                        llm=llm,
+                    )
+
+                    if summary:
+                        return summary
                     elif count == 1:
                         item = files[0]
                         if isinstance(item, dict):
@@ -356,13 +913,13 @@ def format_template_response(
                 pid = _format_data_value(data, "pid", "")
                 cpu_percent = _format_data_value(data, "cpu_percent", "")
                 if process_name:
-                    summary = f"Process {process_name}"
+                    summary = f"进程 {process_name}"
                     if pid:
                         summary += f" (PID: {pid})"
                     if cpu_percent:
-                        summary += f" is active with CPU usage {cpu_percent}%."
+                        summary += f" 正在运行，CPU 使用率 {cpu_percent}%。"
                     else:
-                        summary += " is active."
+                        summary += " 正在运行。"
                     return summary
 
             # Prefer the normalized process-display path. The older branch below
@@ -383,23 +940,35 @@ def format_template_response(
 
                     if count == 0:
                         if specific_process:
-                            return f"No running process matched '{specific_process}'."
-                        return "No matching running processes were found."
+                            return f"没有找到与 '{specific_process}' 匹配的运行进程。"
+                        return "没有找到匹配的运行进程。"
 
                     if specific_process:
                         matching = [p for p in processes if specific_process.lower() in p.get("command", "").lower()]
                         if not matching:
-                            return f"No running process matched '{specific_process}'."
+                            return f"没有找到与 '{specific_process}' 匹配的运行进程。"
 
+                        # Use LLM to summarize matching processes
+                        summary = _summarize_processes(
+                            processes=matching,
+                            user_query=user_input or f"查找进程 {specific_process}",
+                            filter_by=filter_by,
+                            llm=llm,
+                        )
+
+                        if summary:
+                            return summary
+
+                        # Fallback to template-based response
                         process_list = []
                         for p in matching[:5]:
                             cmd = p.get("command", "")[:50]
                             cpu = p.get("cpu_percent", 0)
                             mem = p.get("mem_percent", 0)
                             pid = p.get("pid", "N/A")
-                            process_list.append(f"- {cmd} (PID: {pid}) - CPU: {cpu}%, MEM: {mem}%")
+                            process_list.append(f"- {cmd} (PID: {pid}) - CPU: {cpu}%, 内存: {mem}%")
 
-                        return f"Found {len(matching)} process matches for '{specific_process}':\n" + "\n".join(process_list)
+                        return f"找到 {len(matching)} 个与 '{specific_process}' 匹配的进程：\n" + "\n".join(process_list)
 
                     process_list = []
                     for p in processes:
@@ -416,20 +985,32 @@ def format_template_response(
                         else:
                             process_list.append(f"- {cmd} (PID: {pid}) - CPU: {cpu}%, MEM: {mem}%")
 
+                    # Use LLM to summarize process information
+                    summary = _summarize_processes(
+                        processes=processes,
+                        user_query=user_input or "查看进程",
+                        filter_by=filter_by,
+                        llm=llm,
+                    )
+
+                    if summary:
+                        return summary
+
+                    # Fallback to template-based response
                     if filter_by == "memory":
                         return (
-                            f"There are {count} running processes. "
-                            f"Top {returned_count} by memory usage:\n" + "\n".join(process_list)
+                            f"系统上有 {count} 个运行进程。"
+                            f"按内存使用率排序的前 {returned_count} 个：\n" + "\n".join(process_list)
                         )
                     if filter_by == "cpu":
                         return (
-                            f"There are {count} running processes. "
-                            f"Top {returned_count} by CPU usage:\n" + "\n".join(process_list)
+                            f"系统上有 {count} 个运行进程。"
+                            f"按 CPU 使用率排序的前 {returned_count} 个：\n" + "\n".join(process_list)
                         )
 
                     return (
-                        f"There are {count} running processes. "
-                        f"Here are {returned_count} current processes:\n" + "\n".join(process_list)
+                        f"系统上有 {count} 个运行进程。"
+                        f"以下是 {returned_count} 个当前进程：\n" + "\n".join(process_list)
                     )
 
             # Format process information from tool_results
@@ -468,6 +1049,19 @@ def format_template_response(
                         # Show top processes by CPU
                         if count > 0:
                             top_processes = sorted(processes, key=lambda p: p.get("cpu_percent", 0), reverse=True)[:8]
+
+                            # Use LLM to summarize
+                            summary = _summarize_processes(
+                                processes=top_processes,
+                                user_query=user_input or "查看进程",
+                                filter_by="cpu",
+                                llm=llm,
+                            )
+
+                            if summary:
+                                return summary
+
+                            # Fallback to template-based response
                             process_list = []
                             for p in top_processes:
                                 cmd = p.get('command', '')[:45]
@@ -511,6 +1105,17 @@ def format_template_response(
                     else:
                         # General port list
                         if count > 0:
+                            # Use LLM to summarize port information
+                            summary = _summarize_ports(
+                                ports=ports,
+                                user_query=user_input or "查看端口",
+                                llm=llm,
+                            )
+
+                            if summary:
+                                return summary
+
+                            # Fallback to template-based response
                             port_list = []
                             for p in ports[:10]:
                                 port_num = p.get('port', 'N/A')
@@ -635,6 +1240,22 @@ def format_template_response(
                 current_time = str(info.get("current_time", "") or "")
                 uptime = str(info.get("uptime", "") or "")
 
+                # Use LLM to summarize environment information
+                env_data = {
+                    "environment": info,
+                    "resources": resources or {},
+                }
+
+                summary = _summarize_environment(
+                    env_data=env_data,
+                    user_query=user_input or "检查系统环境",
+                    llm=llm,
+                )
+
+                if summary:
+                    return summary
+
+                # Fallback to template-based response
                 response_parts = ["🖥️ **系统信息**"]
 
                 os_display = os_name
@@ -759,11 +1380,11 @@ def format_response(
         ... )
     """
     if not LLM_LIBS_AVAILABLE:
-        return format_template_response(intent, success, data, error)
+        return format_template_response(intent, success, data, error, user_input, llm)
 
     # Use template if requested or if data is simple
     if use_template or (llm is None and _is_simple_response(intent, success, data)):
-        return format_template_response(intent, success, data, error)
+        return format_template_response(intent, success, data, error, user_input, llm)
 
     try:
         # Create or use provided LLM
@@ -801,7 +1422,7 @@ def format_response(
     except Exception as e:
         logger.error(f"Error in LLM response formatting: {e}")
         # Fall back to template
-        return format_template_response(intent, success, data, error)
+        return format_template_response(intent, success, data, error, user_input, llm)
 
 
 async def format_response_async(
@@ -832,11 +1453,11 @@ async def format_response_async(
         Formatted natural language response
     """
     if not LLM_LIBS_AVAILABLE:
-        return format_template_response(intent, success, data, error)
+        return format_template_response(intent, success, data, error, user_input, llm)
 
     # Use template if requested or if data is simple
     if use_template or (llm is None and _is_simple_response(intent, success, data)):
-        return format_template_response(intent, success, data, error)
+        return format_template_response(intent, success, data, error, user_input, llm)
 
     try:
         # Create or use provided LLM
@@ -874,7 +1495,7 @@ async def format_response_async(
     except Exception as e:
         logger.error(f"Error in LLM response formatting: {e}")
         # Fall back to template
-        return format_template_response(intent, success, data, error)
+        return format_template_response(intent, success, data, error, user_input, llm)
 
 
 def _is_simple_response(intent: IntentType, success: bool, data: Dict[str, Any]) -> bool:

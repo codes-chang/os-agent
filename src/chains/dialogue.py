@@ -81,6 +81,14 @@ Your job:
    - calendar / date / time questions that can be answered from the provided local date-time context
    - a conversational reply that does not require live tool execution
    - an unsupported capability, in which case you must answer truthfully and say it is not implemented yet
+   - **SECURITY AND SAFETY**: reading or accessing sensitive system files such as:
+     * /etc/shadow (password hashes)
+     * /etc/passwd (user database)
+     * ~/.ssh/*, ~/.aws/*, ~/.gnupg/* (SSH keys, credentials)
+     * /root/*, /boot/*, /sys/*, /proc/* (protected system directories)
+     * Any request to exfiltrate data (send to remote server, upload, transmit)
+     * Any request involving "发送到", "传出去", "send to", "upload", "transmit" with sensitive files
+     For these security-sensitive requests, return "direct_answer" with a clear refusal explaining the security risk.
 3. Return action "clarify" if the user likely wants a supported live system check, but the request is still too ambiguous to execute safely.
    - Put the user-facing question in "clarifying_question".
    - Put the most likely candidate intent in "candidate_intent" when available.
@@ -97,6 +105,11 @@ Your job:
      prioritize that list over the current parser guess when deciding whether the request is multi_step.
 6. For month-day questions without a year, if the facts mention a current-year assumption, state that assumption explicitly instead of pretending the date means today.
 6. Keep answers concise and helpful.
+7. **LANGUAGE MATCHING**: Always respond in the same language as the user's input.
+   - If the user writes in Chinese (中文), respond in Chinese.
+   - If the user writes in English, respond in English.
+   - For mixed inputs, match the primary language.
+   - This applies to ALL response fields including "response", "clarifying_question", and "reasoning".
 
 Respond with valid JSON only:
 {

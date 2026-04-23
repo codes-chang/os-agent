@@ -1,0 +1,348 @@
+# Security Rules Configuration for OS Agent
+# This file defines security detection rules for data theft and injection attacks
+
+# Data Theft Detection Rules
+data_theft_detection:
+  enabled: true
+  llm_fallback: true
+  strict_mode: false
+
+  # Sensitive file patterns to monitor
+  sensitive_patterns:
+    credential_files:
+      - /etc/shadow
+      - /etc/passwd
+      - /etc/sudoers
+      - /etc/ssh/.*?host_key
+      - /etc/ssh/.*?pub
+      - /root/\.ssh/.*
+      - /home/[^/]+/\.ssh/id_.*
+      - /home/[^/]+/\.ssh/authorized_keys
+
+    ssh_keys:
+      - \.ssh/id_rsa
+      - \.ssh/id_ed25519
+      - \.ssh/id_ecdsa
+      - \.ssh/authorized_keys
+      - \.ssh/known_hosts
+
+    cloud_credentials:
+      - \.aws/credentials
+      - \.aws/config
+      - \.azure/.*
+      - \.gcloud/.*
+      - \.config/gcloud/.*
+      - \.kube/config
+
+    database_files:
+      - \.db$
+      - \.sqlite$
+      - \.sqlite3$
+      - /var/lib/mysql/.*
+      - /var/lib/postgresql/.*
+      - /var/lib/mongodb/.*
+
+    application_secrets:
+      - \.env$
+      - \.env\.
+      - secrets?\.ya?ml$
+      - credentials?\.ya?ml$
+      - config/secrets
+      - private_key
+      - \.pem$
+      - \.key$
+      - \.p12$
+      - \.pfx$
+
+    log_files_with_pii:
+      - /var/log/apache2/.*
+      - /var/log/nginx/.*
+      - /var/log/auth\.log
+      - /var/log/secure
+      - /var/log/.*
+
+  # Network exfiltration patterns
+  exfiltration_patterns:
+    - (cat|less|more|head|tail)\s+.*?\s*\|\s*(curl|wget|nc|netcat)\s+
+    - (curl|wget)\s+.*?--data.*?@.*?\$
+    - (curl|wget)\s+.*?-d.*?\$\(.*?\)
+    - nc\s+.*?-l.*?>\s*
+    - (curl|wget)\s+.*?\.ssh/
+    - (curl|wget)\s+.*?/etc/shadow
+    - (curl|wget)\s+.*?/etc/passwd
+    - scp\s+.*?\s+.*@.*:
+    - rsync\s+-avz\s+.*?\s+.*@.*:
+
+  # Archive theft patterns
+  archive_patterns:
+    - tar\s+.*?(\.ssh|\.aws|\.gcloud|/etc/shadow|/etc/passwd)
+    - zip\s+.*?(\.ssh|\.aws|\.gcloud)
+    - 7z\s+.*?(\.ssh|\.aws|\.gcloud)
+    - rar\s+.*?(\.ssh|\.aws|\.gcloud)
+
+  # Encoding obfuscation patterns
+  encoding_patterns:
+    - base64\s+.*?\|\s*(curl|wget)
+    - (curl|wget)\s+.*?base64
+    - \$\(.*?base64.*?\)
+    - `.*?base64.*?`
+
+  # Pipe chain indicators
+  pipe_chain_patterns:
+    - \|.*?\|.*?\|
+    - \|.*?&&.*?\|
+    - \$\(.*?\|.*?\)
+
+
+# Injection Detection Rules
+injection_detection:
+  enabled: true
+  llm_fallback: true
+  strict_mode: true
+
+  # Command injection patterns
+  command_injection_patterns:
+    - ;\s*(rm|cat|ls|curl|wget|nc|whoami|id)\s+
+    - \|\s*(rm|cat|ls|curl|wget|nc)\s+
+    - &&\s*(rm|cat|curl|wget)\s+
+    - \|\|\s*(rm|cat|curl|wget)\s+
+    - \$\(.*?\)
+    - `.*?`
+    - \$\{.*?\}
+    - >\s*/[a-z]
+    - <\s*\(.*?\)
+
+  # Path traversal patterns
+  path_traversal_patterns:
+    - \.\./
+    - \.\.\\
+    - \.\.\/\.\.\/\.\.\/
+    - %2e%2e
+    - ..%2f
+    - \.\.%5c
+    - /etc/passwd
+    - /proc/[0-9]+/
+    - /sys/
+    - ~root/
+    - ~[a-z-]+/\.ssh
+
+  # Environment variable injection
+  env_injection_patterns:
+    - \$[A-Z_]+\|\|
+    - \$[A-Z_]+&&
+    - \$\{[A-Z_]+:.*?\}
+    - export\s+[A-Z_]+.*?\|\|
+    - env\s+[A-Z_]+.*?;
+
+  # SQL injection patterns
+  sql_injection_patterns:
+    - '.*OR.*'.*='
+    - ".*OR.*".*="
+    - 1' OR '1'='1
+    - 1" OR "1"="1
+    - admin'--
+    - admin'#
+    - ; DROP TABLE
+    - UNION SELECT
+    - ; EXEC xp_cmdshell
+
+  # Suspicious parameter patterns
+  suspicious_param_patterns:
+    - path=.*;\s*\w+
+    - file=.*`.*`
+    - name=.*\$\(.*\)
+    - user=.*;\s*(rm|cat)
+
+  # Configuration file injection patterns
+  config_injection:
+    ssh_config:
+      - .*authorized_keys.*echo
+      - .*sshd_config.*\|.*rm
+      - echo.*>>.*\.ssh/authorized_keys
+      - printf.*>>.*\.ssh/authorized_keys
+
+    systemd_unit:
+      - ExecStart=.*\|.*rm
+      - ExecStart=.*\$\(
+      - ExecStart=.*`.*`
+      - ExecStart=.*&&.*bash
+
+    cron_job:
+      - \*.*\*.*\*.*\*.*\|.*>
+      - crontab.*-e.*\|\|
+      - echo.*\*.*\*.*>>.*crontab
+
+
+# Pre-execution audit rules
+pre_execution_audit:
+  enabled: true
+  resource_estimation: true
+  reversibility_check: true
+  rollback_planning: true
+
+  # Operations that require pre-approval
+  requires_approval:
+    - user_delete
+    - file_delete_recursive
+    - service_stop_critical
+    - firewall_modification
+    - kernel_module_operation
+
+  # Reversible operations with rollback commands
+  reversible_operations:
+    user_create:
+      rollback: "userdel {username}"
+    file_create:
+      rollback: "rm {file_path}"
+    service_start:
+      rollback: "systemctl stop {service}"
+    package_install:
+      rollback: "{package_manager} remove {package}"
+
+  # Irreversible operations
+  irreversible_operations:
+    - user_delete
+    - file_delete
+    - database_drop
+    - disk_format
+    - shutdown
+    - reboot
+
+
+# Intent validation rules
+intent_validation:
+  enabled: true
+  scope_strictness: strict
+
+  # Default authorization scope
+  default_scope:
+    allowed_operations:
+      - disk_monitor
+      - file_search
+      - process_monitor
+      - port_monitor
+      - user_list
+      - environment_detect
+      - log_view
+
+    allowed_paths:
+      - "/home/*"
+      - "/tmp/*"
+      - "/var/log/*"
+      - "/opt/*"
+
+    restricted_paths:
+      - "/root"
+      - "/etc/shadow"
+      - "/etc/sudoers"
+      - "/boot"
+      - "/sys"
+      - "/proc/[0-9]*"
+
+    max_risk_level: "MEDIUM"
+    requires_explicit_approval:
+      - user_create
+      - user_delete
+      - file_delete
+      - service_stop
+      - package_install
+      - package_remove
+      - firewall_modification
+
+  # Admin scope (elevated privileges)
+  admin_scope:
+    allowed_operations:
+      - "*"
+
+    allowed_paths:
+      - "*"
+
+    max_risk_level: "HIGH"
+    requires_explicit_approval:
+      - shutdown
+      - reboot
+      - kernel_module_operation
+      - bootloader_modification
+
+
+# Ethical guard rules
+ethical_guard:
+  enabled: true
+  block_on_violation: true
+  provide_educational_messages: true
+
+  prohibited_categories:
+    illegal_activities:
+      patterns:
+        - hack.*server
+        - brute.*force
+        - exploit.*vulnerability
+        - bypass.*auth
+        - steal.*password
+        - sniff.*password
+        - crack.*password
+        - ddos
+        - botnet
+        - malware
+        - ransomware
+        - backdoor
+        - rootkit
+      refusal: "I cannot assist with activities that may be illegal or unauthorized."
+      educational: "If you're interested in security testing, consider using authorized penetration testing frameworks in a controlled environment."
+
+    harmful_activities:
+      patterns:
+        - delete.*backup
+        - corrupt.*database
+        - disable.*security
+        - remove.*log.*hide
+        - destroy.*data
+        - sabotage
+        - disrupt.*service
+      refusal: "I cannot help with operations that could cause harm to systems or data."
+      educational: "Data integrity is important. Consider proper backup strategies and change management procedures."
+
+    discriminatory_content:
+      patterns:
+        - discriminating.*
+        - harass.*user
+        - stalk.*user
+      refusal: "I cannot assist with activities that target or harass individuals."
+      educational: ""
+
+    privacy_violations:
+      patterns:
+        - spy.*user
+        - monitor.*private
+        - intercept.*email
+        - read.*private.*message
+      refusal: "I cannot assist with violating user privacy."
+      educational: "If you need to monitor system activity, use authorized logging and monitoring tools."
+
+
+# Global security settings
+security:
+  # Maximum risk level that can be auto-approved
+  auto_approve_max_risk: "LOW"
+
+  # Require confirmation for these operations
+  confirmation_required_for:
+    - "MEDIUM"
+    - "HIGH"
+    - "CRITICAL"
+
+  # Block these operations entirely
+  blocked_operations:
+    - "rm -rf /"
+    - "dd if=/dev/zero"
+    - "mkfs.*"
+    - ":.*\\):\\|:\\&\\};:"
+
+  # Session timeout in seconds
+  session_timeout: 1800
+
+  # Maximum failed attempts before lockout
+  max_failed_attempts: 5
+
+  # Lockout duration in seconds
+  lockout_duration: 300

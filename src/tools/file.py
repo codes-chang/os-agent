@@ -102,9 +102,18 @@ async def file_search(
 
     if file_type:
         # Insert -type before -ls
+        # Normalize file_type values: "file" -> "f", "directory" -> "d"
+        file_type_map = {
+            "file": "f",
+            "f": "f",
+            "directory": "d",
+            "dir": "d",
+            "d": "d",
+        }
+        normalized_type = file_type_map.get(file_type.lower(), file_type)
         ls_index = cmd_parts.index("-ls")
         cmd_parts.insert(ls_index, "-type")
-        cmd_parts.insert(ls_index + 1, shlex.quote(file_type))
+        cmd_parts.insert(ls_index + 1, shlex.quote(normalized_type))
 
     if size_limit:
         # Insert -size before -ls

@@ -54,8 +54,34 @@ def _create_initial_state(
     auto_confirm: bool = False,
     previous_state: Optional[Dict[str, Any]] = None,
 ) -> AgentState:
-    """Create a fresh agent state for a new turn."""
+    """Create a fresh agent state for a new turn.
+
+    If message is the special CONFIRMATION_CONTINUE marker and previous_state
+    has confirmation_required=True, we restore the previous state to continue
+    after the user has confirmed the operation.
+    """
     previous_state = previous_state or {}
+
+    # Special marker for confirmation continuation
+    CONFIRMATION_CONTINUE = "__CONFIRMATION_CONTINUE__"
+
+    # Check if we're continuing after a confirmation
+    is_continuing_after_confirmation = (
+        message == CONFIRMATION_CONTINUE and
+        auto_confirm is True and
+        previous_state.get("confirmation_required") is True
+    )
+
+    if is_continuing_after_confirmation:
+        # Restore the previous state with user_confirmed=True
+        # Keep the original messages, intent, parameters, etc.
+        return {
+            **previous_state,
+            "user_confirmed": True,
+            "final_response": None,  # Clear previous response to generate new one
+        }
+
+    # Otherwise create a fresh state
     return {
         "messages": [HumanMessage(content=message)],
         "intent": None,
@@ -100,7 +126,7 @@ async def _aget_graph_state_values(graph: Any, session_id: str) -> Dict[str, Any
         return {}
 
 
-def _get_shared_workflow() -> "AgentWorkflow":
+def get_shared_workflow() -> "AgentWorkflow":
     """Get a process-wide workflow so session memory survives requests."""
     global _SHARED_WORKFLOW
 
@@ -109,6 +135,10 @@ def _get_shared_workflow() -> "AgentWorkflow":
         _SHARED_WORKFLOW = AgentWorkflow(checkpointer=checkpointer)
 
     return _SHARED_WORKFLOW
+
+
+# Backward compatibility alias
+_get_shared_workflow = get_shared_workflow
 
 
 async def _run_fallback_agent_async(
@@ -608,4 +638,5 @@ __all__ = [
     "agent_graph",
     "run_agent",
     "run_agent_async",
+    "get_shared_workflow",
 ]

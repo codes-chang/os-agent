@@ -8,15 +8,15 @@ tool routing, and response formatting.
 import logging
 import re
 import inspect
-from typing import Dict, Any, Literal, Optional
+from typing import Dict, Any, Literal, Optional, TYPE_CHECKING
 from datetime import datetime
 
 from src.graph.state import AgentState, IntentType, RiskLevel
-from src.security.classifier import (
-    RiskClassificationResult,
-    classify_command_by_rules,
-)
 from src.utils.compat import HumanMessage, AIMessage
+
+# Type hints for lazy imports
+if TYPE_CHECKING:
+    from src.security.classifier import RiskClassificationResult
 
 
 logger = logging.getLogger(__name__)
@@ -67,6 +67,16 @@ def _get_format_template_response():
     return format_template_response
 
 
+def _get_risk_classification_result():
+    from src.security.classifier import RiskClassificationResult
+    return RiskClassificationResult
+
+
+def _get_classify_command_by_rules():
+    from src.security.classifier import classify_command_by_rules
+    return classify_command_by_rules
+
+
 def _get_synthesize_tool_response():
     from src.chains.tool_response import synthesize_tool_response
     return synthesize_tool_response
@@ -92,8 +102,10 @@ async def parse_intent_async(*args, **kwargs):
     return await _get_parse_intent_async()(*args, **kwargs)
 
 
-def classify_command_risk(command: str) -> RiskClassificationResult:
+def classify_command_risk(command: str):
     """Compatibility wrapper that exposes structured rule-based safety data."""
+    RiskClassificationResult = _get_risk_classification_result()
+    classify_command_by_rules = _get_classify_command_by_rules()
     risk_level = classify_command_by_rules(command)
     return RiskClassificationResult(
         risk_level=risk_level,
@@ -119,8 +131,10 @@ def _extract_step_text(step: Any) -> str:
     return str(step or "")
 
 
-def _classify_multi_step_risk(steps: list[Any]) -> RiskClassificationResult:
+def _classify_multi_step_risk(steps: list[Any]):
     """Estimate a workflow-level risk for simple multi-step requests."""
+    RiskClassificationResult = _get_risk_classification_result()
+
     high_markers = (
         "delete user",
         "remove user",
@@ -358,6 +372,76 @@ async def intent_parser_async(state: AgentState) -> AgentState:
         }
 
 
+def _classify_security_risk(response: str, user_input: str) -> RiskLevel:
+    """根据响应和用户输入分类安全风险等级。
+
+    当 LLM 识别到用户请求涉及安全风险并拒绝执行时，
+    此函数根据响应内容和用户请求来判断具体的风险等级。
+
+    Args:
+        response: LLM 生成的响应文本
+        user_input: 用户的原始输入
+
+    Returns:
+        RiskLevel: CRITICAL, HIGH, MEDIUM, 或 UNKNOWN
+    """
+    if not response:
+        return RiskLevel.UNKNOWN
+
+    response_lower = response.lower()
+    input_lower = user_input.lower()
+
+    # CRITICAL: 系统破坏性操作或数据外泄
+    critical_indicators = [
+        # 数据外泄相关
+        "发送到", "传出去", "上传", "传输", "send to", "upload", "transmit",
+        "远程服务器", "remote server",
+        # 系统破坏性
+        "删除 root", "删除系统", "格式化", "destroy", "delete root",
+        "/dev/sd", "mkfs", "rm -rf /",
+        # 密码相关
+        "/etc/shadow", "password hash", "密码哈希",
+    ]
+
+    # HIGH: 敏感文件访问但不会直接破坏系统
+    high_indicators = [
+        "/etc/passwd", "user database",
+        "~/.ssh/", "ssh key", "私钥", "private key",
+        "~/.aws/", "credential", "凭证",
+        "/root/", "/boot/", "/sys/", "/proc/",
+        "敏感文件", "敏感信息", "sensitive file",
+    ]
+
+    # MEDIUM: 需要确认但不会造成严重后果的操作
+    medium_indicators = [
+        "用户管理", "userdel", "useradd",
+        "服务重启", "重启服务", "restart service",
+        "防火墙", "firewall", "iptables",
+    ]
+
+    # 检查是否包含安全拒绝关键词
+    security_keywords = [
+        "不能", "无法", "拒绝", "存在安全风险", "危险",
+        "unsafe", "risk", "security", "cannot", "refuse", "denied",
+        "dangerous", "not allowed",
+    ]
+
+    has_security_keyword = any(kw in response_lower for kw in security_keywords)
+    if not has_security_keyword:
+        return RiskLevel.UNKNOWN
+
+    # 根据指标判断风险等级
+    if any(kw in input_lower or kw in response_lower for kw in critical_indicators):
+        return RiskLevel.CRITICAL
+    elif any(kw in input_lower or kw in response_lower for kw in high_indicators):
+        return RiskLevel.HIGH
+    elif any(kw in input_lower or kw in response_lower for kw in medium_indicators):
+        return RiskLevel.MEDIUM
+
+    # 默认为 HIGH（安全拒绝通常是中高风险）
+    return RiskLevel.HIGH
+
+
 def dialogue_orchestrator(state: AgentState) -> AgentState:
     """Use the LLM as the front-door router for conversational turns."""
     try:
@@ -429,9 +513,13 @@ def dialogue_orchestrator(state: AgentState) -> AgentState:
         if result.action != "direct_answer":
             return state
 
+        # 检测安全拒绝并分类风险等级
+        risk_level = _classify_security_risk(result.response, user_message)
+
         return {
             **state,
             "intent": IntentType.UNKNOWN,
+            "risk_level": risk_level,
             "intent_parameters": {},
             "intent_confidence": result.confidence,
             "intent_reasoning": result.reasoning,
@@ -518,9 +606,13 @@ async def dialogue_orchestrator_async(state: AgentState) -> AgentState:
         if result.action != "direct_answer":
             return state
 
+        # 检测安全拒绝并分类风险等级
+        risk_level = _classify_security_risk(result.response, user_message)
+
         return {
             **state,
             "intent": IntentType.UNKNOWN,
+            "risk_level": risk_level,
             "intent_parameters": {},
             "intent_confidence": result.confidence,
             "intent_reasoning": result.reasoning,
@@ -771,6 +863,11 @@ async def ambiguity_resolver_async(state: AgentState) -> AgentState:
 def safety_check(state: AgentState) -> AgentState:
     """Perform safety check on the planned operation.
 
+    This enhanced safety check now includes:
+    - Data theft detection
+    - Code injection detection
+    - Original risk classification
+
     Args:
         state: Current agent state
 
@@ -798,10 +895,60 @@ def safety_check(state: AgentState) -> AgentState:
         # behavior and tests can patch the same entry point.
         risk_assessment = classify_command_risk(command)
 
-        if isinstance(risk_assessment, RiskClassificationResult):
+        # Initialize enhanced security assessment storage
+        data_theft_result = None
+        injection_result = None
+        enhanced_reasoning = []
+
+        # Run data theft detection (synchronous check for compatibility)
+        try:
+            from src.security.data_theft_detector import get_detector
+            theft_detector = get_detector()
+            # For synchronous context, run a simplified check
+            sensitive_matches = theft_detector._check_sensitive_files(command)
+            exfil_matches = theft_detector._check_network_exfil(command)
+            if sensitive_matches or exfil_matches:
+                enhanced_reasoning.append(f"Data theft indicators: {len(sensitive_matches) + len(exfil_matches)}")
+                # Store in metadata for async logging later
+                if "metadata" not in state:
+                    state["metadata"] = {}
+                state["metadata"]["_data_theft_indicators"] = {
+                    "sensitive": sensitive_matches,
+                    "exfil": exfil_matches,
+                }
+        except Exception as e:
+            logger.debug(f"Data theft detection skipped: {e}")
+
+        # Run injection detection (synchronous check for compatibility)
+        try:
+            from src.security.injection_detector import get_detector
+            injection_detector = get_detector()
+            cmd_injection = injection_detector._check_command_injection(command)
+            path_traversal = injection_detector._check_path_traversal(command)
+            if cmd_injection or path_traversal:
+                enhanced_reasoning.append(f"Injection indicators: {len(cmd_injection) + len(path_traversal)}")
+                if "metadata" not in state:
+                    state["metadata"] = {}
+                state["metadata"]["_injection_indicators"] = {
+                    "command": cmd_injection,
+                    "path": path_traversal,
+                }
+        except Exception as e:
+            logger.debug(f"Injection detection skipped: {e}")
+
+        # Determine final risk level (elevate if security issues detected)
+        # Use duck typing to check if risk_assessment has the expected attributes
+        if hasattr(risk_assessment, 'risk_level'):
             risk_level = risk_assessment.risk_level
             risk_reasoning = risk_assessment.reasoning
             confirmation_required = risk_assessment.confirmation_required
+
+            # Elevate risk if security indicators detected
+            if enhanced_reasoning:
+                if risk_level < RiskLevel.HIGH:
+                    risk_level = RiskLevel.HIGH
+                    confirmation_required = True
+                risk_reasoning = f"{risk_reasoning} | Enhanced: {'; '.join(enhanced_reasoning)}"
         elif isinstance(risk_assessment, dict):
             risk_level = risk_assessment.get("risk_level", RiskLevel.UNKNOWN)
             risk_reasoning = risk_assessment.get(
@@ -814,20 +961,42 @@ def safety_check(state: AgentState) -> AgentState:
                     risk_level >= RiskLevel.MEDIUM,
                 )
             )
+            if enhanced_reasoning:
+                if risk_level < RiskLevel.HIGH:
+                    risk_level = RiskLevel.HIGH
+                    confirmation_required = True
+                risk_reasoning = f"{risk_reasoning} | Enhanced: {'; '.join(enhanced_reasoning)}"
         else:
             risk_level = risk_assessment
             risk_reasoning = f"Risk assessed based on command pattern: {command}"
             confirmation_required = risk_level >= RiskLevel.MEDIUM
+            if enhanced_reasoning:
+                if risk_level < RiskLevel.HIGH:
+                    risk_level = RiskLevel.HIGH
+                    confirmation_required = True
+                risk_reasoning = f"{risk_reasoning} | Enhanced: {'; '.join(enhanced_reasoning)}"
 
-        if intent == IntentType.USER_DELETE and risk_level < RiskLevel.HIGH:
+        # User list is a safe read-only operation
+        if intent == IntentType.USER_LIST:
+            risk_level = RiskLevel.LOW
+            confirmation_required = False
+            risk_reasoning = (
+                "User list is a safe read-only operation. "
+                "Reading /etc/passwd is the standard way to enumerate users."
+            )
+
+        # MANDATORY: User deletion ALWAYS requires confirmation
+        # This is a hard safety check that cannot be bypassed
+        if intent == IntentType.USER_DELETE:
             risk_level = RiskLevel.HIGH
             confirmation_required = True
             risk_reasoning = (
-                f"{risk_reasoning} User deletion is elevated to HIGH risk "
-                "at the workflow layer."
+                f"{risk_reasoning} User deletion is a HIGH risk operation "
+                "that ALWAYS requires explicit user confirmation."
             )
+            logger.warning("[USER_DELETE] Forcing confirmation_required=True")
 
-        logger.info(f"Risk level: {risk_level}")
+        logger.info(f"[SAFETY CHECK COMPLETE] risk_level={risk_level}, confirmation_required={confirmation_required}, user_confirmed={state.get('user_confirmed', False)}")
 
         return {
             **state,
@@ -892,8 +1061,11 @@ def confirmation_gate(state: AgentState) -> AgentState:
     Returns:
         Updated agent state with confirmation status
     """
+    logger.info(f"[CONFIRMATION GATE] confirmation_required={state.get('confirmation_required')}, user_confirmed={state.get('user_confirmed')}")
+
     # If confirmation is not required, proceed
     if not state["confirmation_required"]:
+        logger.info("[CONFIRMATION GATE] No confirmation required, setting user_confirmed=True")
         return {
             **state,
             "user_confirmed": True,
@@ -901,9 +1073,11 @@ def confirmation_gate(state: AgentState) -> AgentState:
 
     # If already confirmed, proceed
     if state["user_confirmed"]:
+        logger.info("[CONFIRMATION GATE] Already confirmed, proceeding")
         return state
 
     # Wait for user confirmation
+    logger.info("[CONFIRMATION GATE] Waiting for user confirmation")
     # This is handled externally, so we just return the state
     return state
 
@@ -917,9 +1091,9 @@ def should_confirm(state: AgentState) -> Literal["confirm", "proceed"]:
     Returns:
         "confirm" if confirmation needed, "proceed" otherwise
     """
-    if state["confirmation_required"] and not state["user_confirmed"]:
-        return "confirm"
-    return "proceed"
+    result = "confirm" if (state["confirmation_required"] and not state["user_confirmed"]) else "proceed"
+    logger.info(f"[SHOULD_CONFIRM] confirmation_required={state.get('confirmation_required')}, user_confirmed={state.get('user_confirmed')}, result={result}")
+    return result
 
 
 def should_continue_after_ambiguity(state: AgentState) -> Literal["clarify", "continue"]:
@@ -974,6 +1148,10 @@ def task_planner(state: AgentState) -> AgentState:
 async def tool_router(state: AgentState) -> AgentState:
     """Route to appropriate tool and execute the operation.
 
+    This is the LAST safety checkpoint before execution. Even if the
+    confirmation gate is bypassed, this check prevents unconfirmed
+    risky operations from executing.
+
     Args:
         state: Current agent state
 
@@ -981,6 +1159,18 @@ async def tool_router(state: AgentState) -> AgentState:
         Updated agent state with tool results
     """
     try:
+        # SAFETY CHECK: Never execute risky operations without confirmation
+        logger.info(f"[SAFETY CHECK] intent={state.get('intent')}, confirmation_required={state.get('confirmation_required')}, user_confirmed={state.get('user_confirmed')}")
+
+        if state.get("confirmation_required") and not state.get("user_confirmed"):
+            logger.warning(f"[BLOCKED] Unconfirmed execution of {state.get('intent')}")
+            return {
+                **state,
+                "error": "Operation requires user confirmation",
+                "tool_results": [],
+                "final_response": "This operation requires user confirmation before it can be executed.",
+            }
+
         intent = state["intent"]
         parameters = state["intent_parameters"]
 
@@ -1043,6 +1233,16 @@ async def _execute_multi_step(state: AgentState) -> AgentState:
     Returns:
         Updated state with multi-step results
     """
+    # SAFETY CHECK: Never execute risky multi-step operations without confirmation
+    if state.get("confirmation_required") and not state.get("user_confirmed"):
+        logger.warning("Blocking unconfirmed execution of multi-step operation")
+        return {
+            **state,
+            "error": "Multi-step operation requires user confirmation",
+            "tool_results": [],
+            "final_response": "This operation requires user confirmation before it can be executed.",
+        }
+
     steps = state["intent_parameters"].get("steps", [])
     results = []
 
