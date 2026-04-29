@@ -1,0 +1,40 @@
+app:
+  name: "OS Agent"
+  version: "0.1.0"
+  host: "0.0.0.0"
+  port: 8000
+  log_level: "INFO"
+  debug: false
+
+llm:
+  provider: "openai"
+  model: "gpt-4o"
+  temperature: 0.0
+  max_tokens: 4096
+  timeout: 60
+
+ssh:
+  connection_timeout: 10
+  command_timeout: 30
+  max_connections: 5
+  keepalive_interval: 60
+
+safety:
+  default_risk_level: "MEDIUM"
+  require_confirmation_for:
+    - "HIGH"
+    - "CRITICAL"
+  blocked_paths:
+    - "/root"
+    - "/boot"
+    - "/etc/shadow"
+    - "/etc/passwd"
+  max_file_delete_batch: 100
+
+storage:
+  database_url: "sqlite:///./data/os_agent.db"
+  audit_log_path: "./data/audit.log"
+  session_retention_days: 7
+
+voice:
+  enabled: false
